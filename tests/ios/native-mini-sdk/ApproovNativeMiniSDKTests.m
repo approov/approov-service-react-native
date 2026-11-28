@@ -1216,7 +1216,7 @@ static void TestFetchWithApproovInjectsStatusWhenNoToken(void) {
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
   NSString *token = HeaderValue(reply, @"Approov-Token");
   
-  AssertEqualObjects(@"no approov service", token, @"Should inject status when token is missing");
+  AssertEqualObjects(@"no Approov service", token, @"Should inject status when token is missing");
 }
 
 static void TestFetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts(void) {
@@ -1348,7 +1348,7 @@ static void TestInterceptRequestFailsOnBadURL(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionFail, result.action,
                       @"Bad URLs should fail");
-  AssertEqualObjects(@"bad url", result.message,
+  AssertEqualObjects(@"bad URL", result.message,
                      @"Bad URL message should use the Approov status string");
 }
 
@@ -1484,7 +1484,7 @@ static void TestInterceptRequestDefaultMutatorFailsClosedOnMitm(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionRetry, result.action,
                       @"Default mutator should fail closed on MITM by blocking the request");
-  AssertEqualObjects(@"mitm detected", result.message,
+  AssertEqualObjects(@"MITM detected", result.message,
                      @"Fail-closed MITM behavior should surface the status");
 }
 
@@ -1509,7 +1509,7 @@ static void TestInterceptRequestCanProceedOnMitmWithStatusHeader(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
                       @"Custom mutator should be able to proceed on MITM");
-  AssertEqualObjects(@"Bearer mitm detected",
+  AssertEqualObjects(@"Bearer MITM detected",
                      [result.request valueForHTTPHeaderField:@"Approov-Token"],
                      @"Proceeding failure states should expose the status header");
   
@@ -1544,7 +1544,7 @@ static void TestInterceptRequestDefaultsNoApproovServiceToProceed(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
                       @"NO_APPROOV_SERVICE should proceed by default");
-  AssertEqualObjects(@"no approov service", result.message,
+  AssertEqualObjects(@"no Approov service", result.message,
                      @"Proceed path should surface the service status");
 }
 
@@ -2759,7 +2759,7 @@ static void TestNSURLSessionExposesStatusHeaderWhenTokenMissingAndAllowed(void) 
     lastRequest = gCapturedRequest;
   }
   AssertNotNil(lastRequest, @"The capture protocol should have seen the request");
-  AssertEqualObjects(@"Bearer mitm detected", [lastRequest valueForHTTPHeaderField:@"Approov-Token"],
+  AssertEqualObjects(@"Bearer MITM detected", [lastRequest valueForHTTPHeaderField:@"Approov-Token"],
                      @"The status header should be on the outgoing request");
   [session finishTasksAndInvalidate];
   ApproovMutatorBridgeReset();

@@ -286,6 +286,21 @@ public extension ApproovServiceMutator {
     }
 }
 
+// the standard mutators are static members constrained to their concrete type, since Swift cannot hold a
+// static on the protocol type, so they can be written as .CLOSE_FAILURE wherever a mutator is expected
+public extension ApproovServiceMutator where Self == ApproovServiceMutatorDefault {
+    // the decisions of the default mutator, which never change
+    static var CLOSE_FAILURE: ApproovServiceMutatorDefault {
+        return ApproovServiceMutatorDefault.shared
+    }
+
+    // the default decisions of the release, declared as the protocol so stored values keep compiling
+    // when it points elsewhere; the Self constraint only lets it be written as .DEFAULT
+    static var DEFAULT: ApproovServiceMutator {
+        return ApproovServiceMutatorDefault.shared
+    }
+}
+
 public struct ApproovServiceMutatorDefault: ApproovServiceMutator, CustomStringConvertible {
     public static let shared = ApproovServiceMutatorDefault()
 

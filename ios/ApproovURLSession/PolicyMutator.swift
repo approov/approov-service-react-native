@@ -41,7 +41,9 @@ import Foundation
  *   - `.unknownURL`      -> FORWARD
  *   - `.unprotectedURL`  -> FORWARD
  * For every other (failure) status the mask decides: if the status's canonical
- * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed.
+ * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed. The full
+ * mask (`ALL_BITS`) PROCEEDs on every failure status, also on a status that has
+ * no bit, so it never aborts a request.
  *
  * A blocked status MUST throw `.permanentError` (userInfo type "general"), which
  * the Objective-C interceptor maps to a hard Fail — the exact analogue of the
@@ -104,6 +106,9 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
         /** Reject the request (the interceptor callback throws). */
         case block
     }
+
+    // the shared mutator behind .ALWAYS_PROCEED
+    static let alwaysProceed = PolicyMutator(proceedMask: ALL_BITS, sign: false)
 
     /** Bitmask of failure statuses that are permitted to PROCEED. */
     let proceedMask: Int32
@@ -181,8 +186,9 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
      * Computes the policy decision for a status under the supplied proceed mask.
      *
      * The baseline (`.success`, `.unknownURL`, `.unprotectedURL`) is
-     * non-maskable. Every other status PROCEEDs only when its canonical bit is
-     * set in `proceedMask`, otherwise it is BLOCKed (fails closed).
+     * non-maskable. Under the full mask (`ALL_BITS`) every other status PROCEEDs.
+     * Under any other mask a status PROCEEDs only when its canonical bit is set
+     * in `proceedMask`, otherwise it is BLOCKed (fails closed).
      *
      * - Parameters:
      *   - proceedMask: bitmask of failure-status bits permitted to PROCEED.
@@ -196,6 +202,10 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
         case .unknownURL, .unprotectedURL:
             return .forward
         default:
+            // the full mask never aborts a request, also for a status with no bit
+            if proceedMask == ALL_BITS {
+                return .proceed
+            }
             let bit = bitFor(status)
             if bit != 0 && (proceedMask & bit) != 0 {
                 return .proceed
@@ -281,5 +291,12 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
     public func handleInterceptorProcessedRequest(_ request: URLRequest,
                                                   changes: ApproovRequestMutations) throws -> URLRequest {
         return sign ? try signer.handleInterceptorProcessedRequest(request, changes: changes) : request
+    }
+}
+
+public extension ApproovServiceMutator where Self == PolicyMutator {
+    // the decisions that never abort a request, leaving your backend to decide; requests are not signed
+    static var ALWAYS_PROCEED: PolicyMutator {
+        return PolicyMutator.alwaysProceed
     }
 }

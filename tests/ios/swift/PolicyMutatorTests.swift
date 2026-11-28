@@ -147,20 +147,90 @@ private func testEmptyMaskBlocksEveryFailureStatus() {
     assertBlocks(mutator, .noNetwork, "empty mask")
 }
 
-private func testFullMaskStillBlocksNonMaskableIOSStatuses() {
-    // notInitialized, badKey and badPayload are iOS-only statuses with no proceed
-    // bit (they fall through PolicyMutator.bitFor's default), so they must BLOCK
-    // even under a full mask (ALL_BITS / ALWAYS_PROCEED). This is the iOS
-    // counterpart to the Android fail-closed guarantee and confirms the documented
-    // behaviour that ALWAYS_PROCEED does not proceed on literally every status.
+private func queryParamSubstitutionDecision(_ mutator: PolicyMutator,
+                                            _ status: ApproovTokenFetchStatus,
+                                            _ context: String) -> Bool? {
+    do {
+        return try mutator.handleInterceptorQueryParamSubstitutionResult(result(status),
+                                                                        queryKey: "api_key")
+    } catch {
+        fail("\(context): \(status) unexpectedly threw (\(error))")
+        return nil
+    }
+}
+
+private func testFullMaskNeverBlocksAnyStatus() {
+    // A full mask (ALL_BITS, the JS ALWAYS_PROCEED preset) never aborts a request, also for
+    // the iOS statuses that have no bit (notInitialized, badKey, badPayload).
     let mutator = PolicyMutator(proceedMask: PolicyMutator.ALL_BITS)
-    assertBlocks(mutator, .notInitialized, "full mask")
-    assertBlocks(mutator, .badKey, "full mask")
-    assertBlocks(mutator, .badPayload, "full mask")
-    // A maskable failure status does proceed under the full mask, confirming the
-    // blocks above are specific to the non-maskable statuses.
-    assertTrue(proceedDecision(mutator, .mitmDetected, "full mask") == true,
-               "A maskable failure status must PROCEED under ALL_BITS")
+    for status in ApproovTokenFetchStatus.allCases {
+        let forwarded = (status == .unknownURL) || (status == .unprotectedURL)
+        assertTrue(proceedDecision(mutator, status, "full mask") == !forwarded,
+                   "\(status) must \(forwarded ? "FORWARD" : "PROCEED") under ALL_BITS")
+        assertTrue(headerSubstitutionDecision(mutator, status, "full mask header") == (status == .success),
+                   "\(status) header substitution must only substitute on SUCCESS under ALL_BITS")
+        assertTrue(queryParamSubstitutionDecision(mutator, status, "full mask query") == (status == .success),
+                   "\(status) query substitution must only substitute on SUCCESS under ALL_BITS")
+    }
+}
+
+private func testPartialMaskBlocksStatusesWithoutABit() {
+    // Any mask short of ALL_BITS fails closed on the statuses that have no bit.
+    let mutator = PolicyMutator(proceedMask: PolicyMutator.ALL_BITS & ~PolicyMutator.BIT_DISABLED)
+    for status in [ApproovTokenFetchStatus.notInitialized, .badKey, .badPayload, .disabled] {
+        assertBlocks(mutator, status, "partial mask")
+        do {
+            _ = try mutator.handleInterceptorHeaderSubstitutionResult(result(status), header: "Api-Key")
+            fail("partial mask: \(status) header substitution should block")
+        } catch {
+        }
+        do {
+            _ = try mutator.handleInterceptorQueryParamSubstitutionResult(result(status), queryKey: "api_key")
+            fail("partial mask: \(status) query substitution should block")
+        } catch {
+        }
+    }
+    assertTrue(proceedDecision(mutator, .mitmDetected, "partial mask") == true,
+               "A failure status whose bit is set must PROCEED under a partial mask")
+}
+
+private func testStandardMutators() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+
+    // CLOSE_FAILURE and DEFAULT are the default mutator
+    let closeFailure: ApproovServiceMutator = .CLOSE_FAILURE
+    let defaultMutator: ApproovServiceMutator = .DEFAULT
+    assertTrue(closeFailure is ApproovServiceMutatorDefault, ".CLOSE_FAILURE must be the default mutator")
+    assertTrue(defaultMutator is ApproovServiceMutatorDefault, ".DEFAULT must be the default mutator")
+    do {
+        _ = try closeFailure.handleInterceptorFetchTokenResult(result(.rejected), url: "https://api.example.com/reply")
+        fail(".CLOSE_FAILURE must abort a REJECTED token fetch")
+    } catch {
+    }
+    let noNetworkProceeds = try closeFailure.handleInterceptorFetchTokenResult(result(.noNetwork),
+                                                                               url: "https://api.example.com/reply")
+    assertFalse(noNetworkProceeds, ".CLOSE_FAILURE must keep the default NO_NETWORK decision")
+
+    // ALWAYS_PROCEED makes the full mask decisions and does not sign
+    let alwaysProceed: ApproovServiceMutator = .ALWAYS_PROCEED
+    guard let policy = alwaysProceed as? PolicyMutator else {
+        fail(".ALWAYS_PROCEED must be a PolicyMutator")
+        return
+    }
+    assertEqualInt(PolicyMutator.ALL_BITS, policy.proceedMask, ".ALWAYS_PROCEED must use the full mask")
+    assertFalse(policy.sign, ".ALWAYS_PROCEED must not sign")
+    for status in ApproovTokenFetchStatus.allCases {
+        _ = proceedDecision(policy, status, ".ALWAYS_PROCEED")
+    }
+    let request = signableRequestFixture()
+    let forwarded = try alwaysProceed.handleInterceptorProcessedRequest(request, changes: defaultChanges())
+    assertTrue(forwarded.value(forHTTPHeaderField: "Signature") == nil, ".ALWAYS_PROCEED must not add a Signature header")
+    assertTrue(ApproovServiceStubState.lastInstallMessage == nil, ".ALWAYS_PROCEED must not invoke the message signer")
+
+    // the bridge default stays the default mutator
+    ApproovServiceMutatorBridge.shared.resetToDefault()
+    assertTrue(ApproovServiceMutatorBridge.shared.isDefaultMutator, "The bridge default must stay the default mutator")
 }
 
 private func testInMaskFailureProceedsOthersBlock() {
@@ -338,7 +408,8 @@ struct PolicyMutatorTestsRunner {
         testCanonicalBitValuesMatchCrossPlatformContract()
         testBaselineIsNonMaskable()
         testEmptyMaskBlocksEveryFailureStatus()
-        testFullMaskStillBlocksNonMaskableIOSStatuses()
+        testFullMaskNeverBlocksAnyStatus()
+        testPartialMaskBlocksStatusesWithoutABit()
         testInMaskFailureProceedsOthersBlock()
         testMultipleMaskBitsProceedIndependently()
         testSubstitutionHandlersSkipMaskedFailuresAndBlockUnmaskedFailures()
@@ -348,6 +419,7 @@ struct PolicyMutatorTestsRunner {
         do {
             try testSignFalseForwardsRequestUnchanged()
             try testSignTrueDelegatesToTheSigner()
+            try testStandardMutators()
         } catch {
             fail("Unexpected Swift PolicyMutator test error: \(error)")
         }

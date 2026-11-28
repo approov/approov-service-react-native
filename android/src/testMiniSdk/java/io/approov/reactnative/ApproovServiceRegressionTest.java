@@ -316,11 +316,13 @@ public class ApproovServiceRegressionTest {
     }
 
     @Test
-    public void initializeWithDifferentConfigResetsRuntimeConfiguration() {
+    public void initializeWithDifferentConfigResetsRuntimeConfiguration() throws Exception {
         ApproovService service = newService();
         // The real SDK (and the mini-SDK) rejects a different config once initialized, so
         // a successful different-config re-initialization is only reachable with the SDK
-        // call stubbed; everything else still runs against the mini-SDK.
+        // call stubbed; everything else still runs against the mini-SDK. The stubbed call
+        // does not initialize the mini-SDK, so initialize it first: the pins come from it.
+        MiniSdkHarness.initialize(service, MiniSdkHarness.CONFIG);
         approovStatic.when(() -> Approov.initialize(any(), anyString(), anyString(), nullable(String.class)))
             .thenReturn(true);
 
@@ -339,11 +341,13 @@ public class ApproovServiceRegressionTest {
     }
 
     @Test
-    public void initializeWithDifferentConfigResetsCustomServiceMutator() {
+    public void initializeWithDifferentConfigResetsCustomServiceMutator() throws Exception {
         ApproovService service = newService();
         // The real SDK (and the mini-SDK) rejects a different config once initialized, so
         // a successful different-config re-initialization is only reachable with the SDK
-        // call stubbed; everything else still runs against the mini-SDK.
+        // call stubbed; everything else still runs against the mini-SDK. The stubbed call
+        // does not initialize the mini-SDK, so initialize it first: the pins come from it.
+        MiniSdkHarness.initialize(service, MiniSdkHarness.CONFIG);
         approovStatic.when(() -> Approov.initialize(any(), anyString(), anyString(), nullable(String.class)))
             .thenReturn(true);
 

@@ -114,6 +114,7 @@ const ApproovService = {
   fetchSecureString: fn((key, newDef) => Promise.resolve(newDef == null ? null : newDef)),
   fetchCustomJWT: resolved('mock-custom-jwt'),
   getLastARC: resolved(''),
+  getServerAdjustedCurrentTimeMS: fn(() => Promise.resolve(Date.now())),
   setInstallAttrsInToken: resolved(undefined),
 
   // diagnostics

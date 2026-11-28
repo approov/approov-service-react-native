@@ -142,10 +142,11 @@ const ApproovService = new Proxy(NativeApproovService || {}, {
             // (default true) and the signature mode to native. A null/undefined
             // options argument is treated as no options. sign:false proceeds per
             // the mask but forwards unsigned. signature:'account' selects the
-            // account signature; anything else selects install (the default).
+            // account signature, signature:'both' selects the install and the
+            // account signature, and anything else selects install (the default).
             return (mask, options = {}) => {
                 const opts = options || {}
-                const mode = opts.signature === 'account' ? 'account' : 'install'
+                const mode = (opts.signature === 'account' || opts.signature === 'both') ? opts.signature : 'install'
                 return target.setServiceMutatorType(mask, opts.sign !== false, mode)
             }
         }

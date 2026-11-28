@@ -52,11 +52,42 @@ describe('ApproovService JS interface', () => {
     const initialize = jest.fn().mockResolvedValue(undefined);
     setNativeService({ initialize });
 
-    await ApproovService.initialize('cfg', 'reinit:test');
+    await ApproovService.initialize('cfg', 'options:test');
     await ApproovService.initialize('cfg');
 
-    expect(initialize).toHaveBeenNthCalledWith(1, 'cfg', 'reinit:test');
+    expect(initialize).toHaveBeenNthCalledWith(1, 'cfg', 'options:test');
     expect(initialize).toHaveBeenNthCalledWith(2, 'cfg', null);
+  });
+
+  test('setServiceMutatorType forwards the sign flag and the signature mode', async () => {
+    const setServiceMutatorType = jest.fn().mockResolvedValue(undefined);
+    setNativeService({ setServiceMutatorType });
+    // MutatorPreset.ALWAYS_PROCEED: every ReturnDecision bit
+    const mask = 2047;
+
+    await ApproovService.setServiceMutatorType(mask);
+    await ApproovService.setServiceMutatorType(mask, null);
+    await ApproovService.setServiceMutatorType(mask, { signature: 'account' });
+    await ApproovService.setServiceMutatorType(mask, { signature: 'both' });
+    await ApproovService.setServiceMutatorType(mask, { sign: false, signature: 'both' });
+    await ApproovService.setServiceMutatorType(mask, { signature: 'unknown' });
+
+    expect(setServiceMutatorType.mock.calls).toEqual([
+      [mask, true, 'install'],
+      [mask, true, 'install'],
+      [mask, true, 'account'],
+      [mask, true, 'both'],
+      [mask, false, 'both'],
+      [mask, true, 'install'],
+    ]);
+  });
+
+  test('getServerAdjustedCurrentTimeMS resolves the native value', async () => {
+    const getServerAdjustedCurrentTimeMS = jest.fn().mockResolvedValue(1764300000000);
+    setNativeService({ getServerAdjustedCurrentTimeMS });
+
+    await expect(ApproovService.getServerAdjustedCurrentTimeMS()).resolves.toBe(1764300000000);
+    expect(getServerAdjustedCurrentTimeMS).toHaveBeenCalledWith();
   });
 
   test('status methods forward to the native bridge and preserve initialized versus enabled semantics', async () => {

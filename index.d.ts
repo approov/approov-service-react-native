@@ -4,8 +4,7 @@ export declare class ApproovService {
    *
    * The optional `comment` parameter is an advanced SDK option. Most apps
    * should omit it. It can be used to pass advanced native SDK comments,
-   * such as `reinit...` for supported runtime reinitialization flows or
-   * `options:...` for initialization-time options on the initial setup call.
+   * such as `options:...` for initialization-time options on the initial setup call.
   */
   static initialize(config: string, comment?: string | null): Promise<void>;
   /**
@@ -81,9 +80,11 @@ export declare class ApproovService {
    *
    * The optional `options.sign` flag defaults to `true` (HTTP Message Sign the
    * processed request). Pass `{ sign: false }` to proceed per the mask but send
-   * the request unsigned. `sign` is ignored for `MutatorPreset.DEFAULT`.
+   * the request unsigned. `options.signature` selects `'install'` (the default),
+   * `'account'`, or `'both'` (the install and the account signature).
+   * `sign` and `signature` are ignored for `MutatorPreset.DEFAULT`.
    */
-  static setServiceMutatorType(mask: number, options?: { sign?: boolean; signature?: 'install' | 'account' }): Promise<void>;
+  static setServiceMutatorType(mask: number, options?: { sign?: boolean; signature?: 'install' | 'account' | 'both' }): Promise<void>;
   /**
    * Maskable FAILURE statuses. Bit values match the native PolicyMutator.BIT_*
    * constants. SUCCESS/UNKNOWN_URL/UNPROTECTED_URL always proceed and are not
@@ -134,6 +135,12 @@ export declare class ApproovService {
   static fetchSecureString(key: string, newDef: string): Promise<String>;
   static fetchCustomJWT(payload: string): Promise<String>;
   static getLastARC(): Promise<String>;
+  /**
+   * Returns the current time in milliseconds since the epoch, corrected to the
+   * Approov servers' clock. If the server time is not available, it returns the
+   * device clock. Rejects before initialization and when Approov is not enabled.
+   */
+  static getServerAdjustedCurrentTimeMS(): Promise<number>;
   static setInstallAttrsInToken(attrs: string): Promise<void>;
   static getPinningDiagnostics(): Promise<{
     // Android specific

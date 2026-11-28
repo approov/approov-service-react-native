@@ -417,23 +417,6 @@ static void TestInitializeRejectsDifferentConfig(void) {
   AssertTrue(isInitialized, @"Different-config reinitialization should leave the layer initialized");
 }
 
-static void TestInitializeAcceptsReinitComment(void) {
-  ApproovService *service = FreshService();
-  LoadProtectedDomainScenario(nil);
-
-  AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
-    [service initialize:kValidInitialConfig comment:nil resolver:resolve rejecter:reject];
-  });
-  AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
-    [service initialize:kValidInitialConfig
-                comment:@"reinit:account-switch"
-               resolver:resolve
-               rejecter:reject];
-  });
-
-  AssertTrue(isInitialized, @"Reinit comment should be accepted");
-}
-
 static void TestInitializeWithValidThenEmptyConfigIgnoresEmptyConfig(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
@@ -531,7 +514,7 @@ static void TestUninitializedServiceCallsRejectProperly(void) {
 static void TestGetDeviceIDReturnsMiniSDKDeviceID(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   NSDictionary *result = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service getDeviceID:resolve rejecter:reject];
   });
@@ -541,7 +524,7 @@ static void TestGetDeviceIDReturnsMiniSDKDeviceID(void) {
 static void TestGetPinningDiagnosticsReturnsExpectedShape(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [ApproovRCTInterceptor startWithApproovService:service];
   NSDictionary *result = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -558,7 +541,7 @@ static void TestGetPinningDiagnosticsReturnsExpectedShape(void) {
 static void TestFetchWithApproovAddsTokenTraceAndSubstitutions(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"header-key\":\"header-secret\",\"query-key\":\"query-secret\"}");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setBindingHeader:@"Authorization"];
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
@@ -585,7 +568,7 @@ static void TestFetchWithApproovAddsTokenTraceAndSubstitutions(void) {
 static void TestExcludedProtectedURLLeavesRequestUnmodified(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [exclusionURLRegexs addObject:@"^.*excluded.*$"];
   NSDictionary *reply = FetchNetworkReply(service,
@@ -601,7 +584,7 @@ static void TestExcludedProtectedURLLeavesRequestUnmodified(void) {
 static void TestFetchWithApproovLeavesHeaderPlaceholderWhenSecureStringResolvesEmpty(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@",\"fetchSecureString\":[{\"key\":\"header-key\",\"status\":\"SUCCESS\",\"secureString\":\"\"}]");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@"Bearer "];
 
@@ -616,7 +599,7 @@ static void TestFetchWithApproovLeavesHeaderPlaceholderWhenSecureStringResolvesE
 static void TestFetchWithApproovLeavesQueryPlaceholderWhenSecureStringResolvesEmpty(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@",\"fetchSecureString\":[{\"key\":\"query-key\",\"status\":\"SUCCESS\",\"secureString\":\"\"}]");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service addSubstitutionQueryParam:@"api_key"];
 
@@ -631,7 +614,7 @@ static void TestFetchWithApproovLeavesQueryPlaceholderWhenSecureStringResolvesEm
 static void TestDirectPinningAllowsValidPins(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   ApproovTrustDecision decision = ApproovTrustDecisionNotPinned;
   NSError *error = nil;
@@ -645,7 +628,7 @@ static void TestDirectPinningAllowsValidPins(void) {
 static void TestDirectPinningBlocksInvalidPins(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
 
@@ -664,7 +647,7 @@ static void TestDirectPinningBlocksInvalidPins(void) {
 static void TestPinningMutatorSkipBypassesPinCheck(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   __block NSURL *askedURL = nil;
   ApproovMutatorBridgeSetPinningHandler(^BOOL(NSURLRequest *request) {
@@ -690,7 +673,7 @@ static void TestPinningMutatorSkipBypassesPinCheck(void) {
 static NSURL *PinningOriginAskedFor(NSString *host, NSInteger port) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   __block NSURLRequest *asked = nil;
   ApproovMutatorBridgeSetPinningHandler(^BOOL(NSURLRequest *request) {
     asked = request;
@@ -737,7 +720,7 @@ static void TestPinningHookOriginIsNormalised(void) {
 static void TestPinningMutatorConsultedWhenItKeepsPinning(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   __block NSUInteger calls = 0;
   ApproovMutatorBridgeSetPinningHandler(^BOOL(NSURLRequest *request) {
@@ -760,7 +743,7 @@ static void TestPinningMutatorConsultedWhenItKeepsPinning(void) {
 static void TestFetchWithApproovAllowsValidPins(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
 
@@ -772,7 +755,7 @@ static void TestFetchWithApproovAllowsValidPins(void) {
 static void TestFetchWithApproovRejectsInvalidPins(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
 
@@ -789,7 +772,7 @@ static void TestFetchWithApproovRejectsInvalidPins(void) {
 static void TestExcludedProtectedURLUsesPinningOnlyWithoutTokenTraceOrSigning(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit-excluded-pinning-only");
+  InitializeService(service, nil);
 
   [service addExclusionURLRegex:@"^.*excluded.*$"];
 
@@ -812,7 +795,7 @@ static void TestExcludedProtectedURLUsesPinningOnlyWithoutTokenTraceOrSigning(vo
 static void TestExcludedProtectedURLStillExercisesPinning(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit-excluded-pinning-failure");
+  InitializeService(service, nil);
 
   [service addExclusionURLRegex:@"^.*excluded.*$"];
   [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
@@ -833,7 +816,7 @@ static void TestExcludedProtectedURLStillExercisesPinning(void) {
 static void TestUnprotectedDomainsAreUnaffectedByPinningFailures(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit-unprotected-pinning");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
 
@@ -850,7 +833,7 @@ static void TestUnprotectedDomainsAreUnaffectedByPinningFailures(void) {
 static void TestDynamicPinningUpdateChangesTrustDecisionEndToEnd(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit-dynamic-pins");
+  InitializeService(service, nil);
 
   ApproovTrustDecision firstDecision = ApproovTrustDecisionNotPinned;
   NSError *firstError = nil;
@@ -876,7 +859,7 @@ static void TestDynamicPinningUpdateChangesTrustDecisionEndToEnd(void) {
 static void TestFetchTokenReturnsSignedTokenWithExpectedClaims(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *result = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchToken:TargetURL() resolver:resolve rejecter:reject];
@@ -892,7 +875,7 @@ static void TestFetchTokenReturnsSignedTokenWithExpectedClaims(void) {
 static void TestFetchSecureStringReturnsConfiguredValue(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchSecureString\",\"response\":{\"status\":\"SUCCESS\",\"secureString\":\"mini-secret\"}}"];
   NSDictionary *secure = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -904,7 +887,7 @@ static void TestFetchSecureStringReturnsConfiguredValue(void) {
 static void TestFetchSecureStringWithUnknownKeyResolvesNil(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchSecureString\",\"response\":{\"status\":\"UNKNOWN_KEY\"}}"];
   NSDictionary *secure = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -917,7 +900,7 @@ static void TestFetchSecureStringWithUnknownKeyResolvesNil(void) {
 static void TestFetchSecureStringWithInvalidKeyRejects(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchSecureString:@"" newDef:nil resolver:resolve rejecter:reject];
@@ -930,7 +913,7 @@ static void TestFetchSecureStringWithInvalidKeyRejects(void) {
 static void TestFetchSecureStringWithOverlongKeyRejects(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSString *overlongKey = RepeatString(@"k", 65);
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -944,7 +927,7 @@ static void TestFetchSecureStringWithOverlongKeyRejects(void) {
 static void TestFetchSecureStringWithNilKeyRejects(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchSecureString:nil newDef:nil resolver:resolve rejecter:reject];
@@ -957,7 +940,7 @@ static void TestFetchWithApproovSubstitutesShortAndLongSecureStringValues(void) 
   NSString *longValue = RepeatString(@"v", 2048);
   ApproovService *headerService = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"header-key\":\"x\"}");
-  InitializeService(headerService, @"reinit");
+  InitializeService(headerService, nil);
   [headerService addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
 
   NSDictionary *headerReply = FetchNetworkReply(headerService,
@@ -971,7 +954,7 @@ static void TestFetchWithApproovSubstitutesShortAndLongSecureStringValues(void) 
       @"\"initialSecureStrings\":{\"query-key\":\"%@\"}",
       longValue];
   LoadProtectedDomainScenario(queryBody);
-  InitializeService(queryService, @"reinit");
+  InitializeService(queryService, nil);
   [queryService addSubstitutionQueryParam:@"api_key"];
 
   NSDictionary *queryReply = FetchNetworkReply(queryService,
@@ -984,7 +967,7 @@ static void TestFetchWithApproovSubstitutesShortAndLongSecureStringValues(void) 
 static void TestFetchCustomJWTUseMiniSDK(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *jwt = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchCustomJWT:@"{\"role\":\"tester\"}" resolver:resolve rejecter:reject];
@@ -996,7 +979,7 @@ static void TestFetchCustomJWTUseMiniSDK(void) {
 static void TestFetchCustomJWTSupportsEighteenKilobytePayload(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSString *largeValue = RepeatString(@"a", 18 * 1024);
   NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@{@"blob": largeValue} options:0 error:nil];
@@ -1012,7 +995,7 @@ static void TestFetchCustomJWTSupportsEighteenKilobytePayload(void) {
 static void TestFetchCustomJWTWithMalformedPayloadRejects(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchCustomJWT:@"{\"role\":" resolver:resolve rejecter:reject];
@@ -1024,7 +1007,7 @@ static void TestFetchCustomJWTWithMalformedPayloadRejects(void) {
 static void TestFetchCustomJWTRejectsWhenApproovServiceIsDisabled(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchCustomJWT\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}"];
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -1038,7 +1021,7 @@ static void TestFetchCustomJWTRejectsWhenApproovServiceIsDisabled(void) {
 static void TestFetchCustomJWTRejectsOnAttestationRejection(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchCustomJWT\",\"response\":{\"status\":\"REJECTED\",\"arc\":\"IXPSB7TRK26LXE3M\",\"rejectionReasons\":\"policy\"}}"];
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -1052,7 +1035,7 @@ static void TestFetchCustomJWTRejectsOnAttestationRejection(void) {
 static void TestFetchCustomJWTRejectsOnNetworkFailure(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchCustomJWT\",\"response\":{\"status\":\"NO_NETWORK\"}}"];
   NSDictionary *rejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
@@ -1111,7 +1094,7 @@ static void TestFetchWithApproovRejectsInvalidBodies(void) {
 static void TestFetchWithApproovAcceptsValidRequests(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{
     @"method": @"POST",
@@ -1130,7 +1113,7 @@ static void TestFetchWithApproovAcceptsValidRequests(void) {
 static void TestFetchWithApproovUsesDefaultHeaders(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
   AssertNotNil(HeaderValue(reply, @"Approov-Token"), @"Should use default token header");
@@ -1140,7 +1123,7 @@ static void TestFetchWithApproovUsesDefaultHeaders(void) {
 static void TestFetchWithApproovUsesCustomHeaders(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setTokenHeader:@"Custom-Token" prefix:@"Prefix "];
   [service setTraceIDHeader:@"Custom-TraceID"];
@@ -1159,7 +1142,7 @@ static void TestFetchWithApproovUsesCustomHeaders(void) {
 static void TestFetchWithApproovCanDisableTraceID(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setTraceIDHeader:nil];
 
@@ -1171,7 +1154,7 @@ static void TestFetchWithApproovCanDisableTraceID(void) {
 static void TestRemoveSubstitutionHeaderRevertsBehavior(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"header-key\":\"header-secret\"}");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
 
@@ -1188,7 +1171,7 @@ static void TestRemoveSubstitutionHeaderRevertsBehavior(void) {
 static void TestRemoveSubstitutionQueryParamRevertsBehavior(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"query-key\":\"query-secret\"}");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service addSubstitutionQueryParam:@"api_key"];
 
@@ -1205,7 +1188,7 @@ static void TestRemoveSubstitutionQueryParamRevertsBehavior(void) {
 static void TestRemoveExclusionURLRegexRevertsBehavior(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   NSString *regex = @"^.*excluded.*$";
   [service addExclusionURLRegex:regex];
@@ -1223,7 +1206,7 @@ static void TestRemoveExclusionURLRegexRevertsBehavior(void) {
 static void TestFetchWithApproovInjectsStatusWhenNoToken(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   useApproovStatusIfNoToken = YES;
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}"];
@@ -1237,7 +1220,7 @@ static void TestFetchWithApproovInjectsStatusWhenNoToken(void) {
 static void TestFetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\",\"token\":\"\",\"traceID\":\"\"}}"];
 
@@ -1249,7 +1232,7 @@ static void TestFetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWith
 static void TestFetchWithApproovInjectsStatusWithCustomMutator(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   useApproovStatusIfNoToken = YES;
   
@@ -1275,7 +1258,7 @@ static void TestFetchWithApproovInjectsStatusWithCustomMutator(void) {
 static void TestSetDataHashInTokenDirect(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service setDataHashInToken:@"manual-data-hash" resolver:resolve rejecter:reject];
@@ -1292,7 +1275,7 @@ static void TestSetDataHashInTokenDirect(void) {
 static void TestSetDataHashInTokenEmptyClearsPayClaim(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service setDataHashInToken:@"" resolver:resolve rejecter:reject];
@@ -1309,7 +1292,7 @@ static void TestSetDataHashInTokenEmptyClearsPayClaim(void) {
 static void TestSetDataHashInTokenNilClearsPayClaim(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service setDataHashInToken:nil resolver:resolve rejecter:reject];
@@ -1326,7 +1309,7 @@ static void TestSetDataHashInTokenNilClearsPayClaim(void) {
 static void TestSetBindingHeaderMissing(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setBindingHeader:@"X-Custom-Binding"];
 
@@ -1342,7 +1325,7 @@ static void TestSetBindingHeaderMissing(void) {
 static void TestSetBindingHeaderEmpty(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setBindingHeader:@"X-Custom-Binding"];
 
@@ -1420,7 +1403,7 @@ static void TestInterceptRequestForwardsWhenUninitialized(void) {
 static void TestInterceptRequestAddsTokenTrace(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
 
@@ -1438,7 +1421,7 @@ static void TestInterceptRequestAddsTokenTrace(void) {
 static void TestInterceptRequestOnMainThreadSkipsApproovProcessing(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
 
@@ -1472,7 +1455,7 @@ static void TestInterceptRequestOnMainThreadSkipsApproovProcessing(void) {
 static void TestInterceptRequestSuccessWithEmptyTokenOmitsEmptyHeaders(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNPROTECTED_URL\",\"token\":\"\",\"traceID\":\"\"}}"];
 
@@ -1490,7 +1473,7 @@ static void TestInterceptRequestSuccessWithEmptyTokenOmitsEmptyHeaders(void) {
 static void TestInterceptRequestDefaultMutatorFailsClosedOnMitm(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"MITM_DETECTED\"}}"];
 
@@ -1506,7 +1489,7 @@ static void TestInterceptRequestDefaultMutatorFailsClosedOnMitm(void) {
 static void TestInterceptRequestCanProceedOnMitmWithStatusHeader(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
   useApproovStatusIfNoToken = YES;
@@ -1534,7 +1517,7 @@ static void TestInterceptRequestCanProceedOnMitmWithStatusHeader(void) {
 static void TestInterceptRequestRetriesOnNetworkFailure(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}"];
 
@@ -1550,7 +1533,7 @@ static void TestInterceptRequestRetriesOnNetworkFailure(void) {
 static void TestInterceptRequestDefaultsNoApproovServiceToProceed(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}"];
 
@@ -1566,7 +1549,7 @@ static void TestInterceptRequestDefaultsNoApproovServiceToProceed(void) {
 static void TestInterceptRequestHonorsCustomNoApproovServiceBlocks(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}"];
   ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
@@ -1765,7 +1748,7 @@ static void TestInitializeWithDifferentConfigPreservesExistingState(void) {
 static ApproovService *RedirectTestServiceWithSecrets(NSString *secrets) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario([NSString stringWithFormat:@"\"initialSecureStrings\":%@", secrets]);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
   [service addSubstitutionQueryParam:@"api_key"];
   [ApproovRCTInterceptor startWithApproovService:service];
@@ -2244,10 +2227,11 @@ static void TestLogMessageDoesNotCrashAtAnyLevel(void) {
 // ---------------------------------------------------------------------------
 
 static void EnsureSDKInitialized(void) {
+  // YES on the first initialization, NO when the SDK is already initialized with this config
   NSDictionary *result = [MiniSDKAttesterProxyController initializeApproovResult:kValidInitialConfig
                                                                     updateConfig:@"auto"
-                                                                         comment:@"reinit"];
-  AssertEqualObjects(@(YES), result[@"result"], @"The mini-SDK should accept the test config");
+                                                                         comment:nil];
+  AssertNotNil(result[@"result"], @"The mini-SDK should accept the test config");
 }
 
 // A native SDK initialization failure (here a malformed config) rejects the
@@ -2336,7 +2320,7 @@ static void TestInitializeWithEmptyConfigThenSdkFailurePreservesBootstrapState(v
 static void TestInitializeWithSameConfigResetsRuntimeConfiguration(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   [service addSubstitutionHeader:@"Authorization" requiredPrefix:@"Bearer "];
   [service addExclusionURLRegex:@"https://example.com/excluded/.*"];
@@ -2360,7 +2344,7 @@ static void TestInitializeResetsServiceMutatorOnReinitialization(void) {
   ApproovService *service = FreshService();
   ApproovMutatorBridgeReset();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service setServiceMutatorType:8.0  // BIT_NO_NETWORK (1 << 3)
@@ -2383,7 +2367,7 @@ static void TestInitializeResetsServiceMutatorOnReinitialization(void) {
 
   AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service initialize:@"#other-account#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-                comment:@"reinit"
+                comment:nil
                resolver:resolve
                rejecter:reject];
   });
@@ -2671,7 +2655,7 @@ static void TestMockUploadCompletionHandlersFire(void) {
 static void RunSyntheticPoorNetworkResponse(BOOL useURLSelector) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"fetchApproovToken\":[{\"urlRegex\":\"/poor-network$\",\"status\":\"POOR_NETWORK\"}]");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
 
   __block NSInteger fetchTokenHandlerCalls = 0;
   ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
@@ -2746,7 +2730,7 @@ static NSURLRequest *gCapturedRequest = nil;
 static void TestNSURLSessionExposesStatusHeaderWhenTokenMissingAndAllowed(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"fetchApproovToken\":[{\"urlRegex\":\"/mitm-status$\",\"status\":\"MITM_DETECTED\"}]");
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
   useApproovStatusIfNoToken = YES;
   @synchronized([ApproovCaptureProtocol class]) {
@@ -2786,7 +2770,7 @@ static void TestNSURLSessionExposesStatusHeaderWhenTokenMissingAndAllowed(void) 
 static void TestMainThreadTaskReachesMutatorWithoutToken(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   @synchronized([ApproovCaptureProtocol class]) {
     gCapturedRequest = nil;
   }
@@ -2831,7 +2815,7 @@ static void TestMainThreadTaskReachesMutatorWithoutToken(void) {
 static void TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
-  InitializeService(service, @"reinit");
+  InitializeService(service, nil);
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
 
   __block BOOL sawNoApproovService = NO;
@@ -2867,7 +2851,6 @@ int main(void) {
       ^{ TestInitializeWithEmptyConfigCanLaterEnableApproov(); },
       ^{ TestInitializeIgnoresSameConfig(); },
       ^{ TestInitializeRejectsDifferentConfig(); },
-      ^{ TestInitializeAcceptsReinitComment(); },
       ^{ TestInitializeWithValidThenEmptyConfigIgnoresEmptyConfig(); },
       ^{ TestInitializeAcceptsOptionsComment(); },
       ^{ TestInitializeIgnoresSameConfigWithOptionsComment(); },

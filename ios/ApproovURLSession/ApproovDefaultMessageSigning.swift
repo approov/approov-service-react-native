@@ -476,48 +476,55 @@ public class ApproovDefaultMessageSigning: ApproovServiceMutator, CustomStringCo
 
     // Decode ASN.1 DER encoded ES256 signature into "raw" signature format
     private static func decodeASN_1_DER_ES256_Signature(_ signature: Data) throws -> Data {
+        // read a 0-based byte array through a bounds-checked helper, so a short or malformed
+        // signature throws (and the caller leaves it out) instead of reading out of bounds
+        let bytes = [UInt8](signature)
         var offset = 0
 
+        func nextByte() throws -> Int {
+            guard offset < bytes.count else {
+                throw ApproovServiceError.permanentError(message: "Truncated ASN.1 DER signature")
+            }
+            let value = Int(bytes[offset])
+            offset += 1
+            return value
+        }
+
         // Ensure the signature starts with a valid ASN.1 sequence
-        guard signature[offset] == 0x30 else {
+        guard try nextByte() == 0x30 else {
             throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER sequence")
         }
-        offset += 1
 
         // Read the total length of the sequence
-        let sequenceLength = Int(signature[offset])
-        offset += 1
-
-        guard sequenceLength == signature.count - 2 else {
+        let sequenceLength = try nextByte()
+        guard sequenceLength == bytes.count - 2 else {
             throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER sequence length")
         }
 
         // Decode the first integer (r)
-        guard signature[offset] == 0x02 else {
+        guard try nextByte() == 0x02 else {
             throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER integer for r")
         }
-        offset += 1
-
-        let rLength = Int(signature[offset])
-        offset += 1
-
-        let rBytes = signature[offset..<(offset + rLength)]
+        let rLength = try nextByte()
+        guard (rLength > 0) && (offset + rLength <= bytes.count) else {
+            throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER length for r")
+        }
+        let rBytes = Data(bytes[offset..<(offset + rLength)])
         offset += rLength
 
         // Decode the second integer (s)
-        guard signature[offset] == 0x02 else {
+        guard try nextByte() == 0x02 else {
             throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER integer for s")
         }
-        offset += 1
-
-        let sLength = Int(signature[offset])
-        offset += 1
-
-        let sBytes = signature[offset..<(offset + sLength)]
+        let sLength = try nextByte()
+        guard (sLength > 0) && (offset + sLength <= bytes.count) else {
+            throw ApproovServiceError.permanentError(message: "Invalid ASN.1 DER length for s")
+        }
+        let sBytes = Data(bytes[offset..<(offset + sLength)])
         offset += sLength
 
         // Ensure the entire signature has been processed
-        guard offset == signature.count else {
+        guard offset == bytes.count else {
             throw ApproovServiceError.permanentError(message: "Extra data in ASN.1 DER signature")
         }
 

@@ -1239,6 +1239,33 @@ private func testResetRestoresTheFirstTimeBehaviour() throws {
                "The reset should restore the first time behaviour (got \(lines))")
 }
 
+private func testMalformedInstallSignatureIsLeftOut() throws {
+    let malformed: [[UInt8]] = [
+        [],
+        [0x30],
+        [0x30, 0x01, 0x02],
+        [0x30, 0x03, 0x02, 0x05, 0x01],
+        [0x30, 0x04, 0x02, 0x01, 0x01, 0x02],
+        [0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x04],
+        [0x30, 0x06, 0x02, 0x00, 0x02, 0x01, 0x02, 0x00],
+        [0x31, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02],
+    ]
+    for bytes in malformed {
+        ApproovServiceStubState.reset()
+        ApproovServiceStubState.installSignatureBase64 = Data(bytes).base64EncodedString()
+        ApproovServiceStubState.accountSignatureBase64 = accountSignatureBase64()
+
+        let unsigned = try defaultSigner().handleInterceptorProcessedRequest(combinedRequest(), changes: defaultChanges())
+        assertNil(unsigned.value(forHTTPHeaderField: "Signature"),
+                  "A malformed install signature \(bytes) should leave the request unsigned")
+
+        let combined = try ApproovDefaultMessageSigning.combined()
+            .handleInterceptorProcessedRequest(combinedRequest(), changes: defaultChanges())
+        assertTrue(memberNames(combined) == ["account"],
+                   "A malformed install signature \(bytes) should be left out of a combined signature")
+    }
+}
+
 @main
 struct ApproovMessageSigningTestsRunner {
     static func main() {
@@ -1275,6 +1302,7 @@ struct ApproovMessageSigningTestsRunner {
             try testAMissingAccountSignatureWarnsOnceThenLogsAtDebug()
             try testBothMissingLogsAnErrorOnceThenDebugAndSendsUnsigned()
             try testResetRestoresTheFirstTimeBehaviour()
+            try testMalformedInstallSignatureIsLeftOut()
         } catch {
             fail("Unexpected Swift message-signing test error: \(error)")
         }

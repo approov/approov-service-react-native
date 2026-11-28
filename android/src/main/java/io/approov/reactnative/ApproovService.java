@@ -308,6 +308,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
      * @param maskDouble the proceed bitmask (bridged as a double), or
      *                   {@link #MUTATOR_PRESET_DEFAULT} to restore the default
      * @param signatureMode {@code "account"} to produce the account signature,
+     *                   {@code "both"} for the install and the account signatures,
      *                   anything else (normally {@code "install"}) for the install
      *                   signature; ignored when {@code sign} is false or for
      *                   {@link #MUTATOR_PRESET_DEFAULT}
@@ -348,7 +349,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
             if (mask == MUTATOR_PRESET_DEFAULT) {   // restore out-of-box default mutator (sign flag N/A)
                 setServiceMutator(null);
             } else {
-                setServiceMutator(new PolicyMutator(mask, sign, "account".equals(signatureMode)));
+                setServiceMutator(new PolicyMutator(mask, sign, signatureMode));
             }
             log(LOG_DEBUG, TAG, "setServiceMutatorType mask=" + Integer.toBinaryString(mask) + " sign=" + sign);
             promise.resolve(null);

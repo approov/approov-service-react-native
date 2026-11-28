@@ -107,6 +107,11 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
         BLOCK
     }
 
+    // the signature modes, which select the install signature, the account signature, or both
+    static final String SIGNATURE_MODE_INSTALL = "install";
+    static final String SIGNATURE_MODE_ACCOUNT = "account";
+    static final String SIGNATURE_MODE_BOTH = "both";
+
     // Bitmask of failure statuses that are permitted to PROCEED.
     private final int proceedMask;
 
@@ -151,10 +156,27 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
      *                           default). Ignored when {@code sign} is false.
      */
     public PolicyMutator(int proceedMask, boolean sign, boolean useAccountSigning) {
+        this(proceedMask, sign, useAccountSigning ? SIGNATURE_MODE_ACCOUNT : SIGNATURE_MODE_INSTALL);
+    }
+
+    /**
+     * Constructs a {@code PolicyMutator} driven by the supplied proceed bitmask,
+     * selecting which message signatures are produced when signing is enabled.
+     *
+     * @param proceedMask   is the bitmask of failure-status bits that should PROCEED
+     * @param sign          is true to sign the processed request
+     * @param signatureMode is "account" for the account signature, "both" for the
+     *                      install and the account signatures, or anything else
+     *                      (normally "install") for the install signature. It is
+     *                      ignored when sign is false.
+     */
+    public PolicyMutator(int proceedMask, boolean sign, String signatureMode) {
         ApproovDefaultMessageSigning.SignatureParametersFactory factory =
             ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-        if (useAccountSigning) {
+        if (SIGNATURE_MODE_ACCOUNT.equals(signatureMode)) {
             factory.setUseAccountMessageSigning();
+        } else if (SIGNATURE_MODE_BOTH.equals(signatureMode)) {
+            factory.setUseInstallAndAccountMessageSigning();
         }
         setDefaultFactory(factory);
         this.proceedMask = proceedMask;

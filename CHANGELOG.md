@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.7.0] - YYYY-MM-DD
+## [3.7.0] - 2026-11-28
 
 - **Breaking: Approov SDK 3.7.0 and iOS 12**: the package uses Approov SDK 3.7.0 on Android and iOS. The minimum iOS version is now 12.0.
 - **Added: combined message signer**: `setServiceMutatorType(mask, { signature: 'both' })` adds the install and the account signature. Natively, `ApproovDefaultMessageSigning.combined()` and `combined(decisions)` (Android) or `combined(decisions:)` (iOS) do the same with the decisions you pass. See [Message Signing](USAGE.md#message-signing).

@@ -64,9 +64,23 @@ import os.log
      *   - useAccountSigning: true for the account signature, false for install.
      */
     @objc public func setPolicyMutator(_ mask: Int32, sign: Bool, useAccountSigning: Bool) {
+        setPolicyMutator(mask, sign: sign, signatureMode: useAccountSigning ? "account" : "install")
+    }
+
+    /**
+     * Installs a `PolicyMutator` as the active service mutator, with the
+     * signatures selected by a signature mode.
+     *
+     * - Parameters:
+     *   - mask: the proceed bitmask (see `PolicyMutator.BIT_*`).
+     *   - sign: whether the processed request should be HTTP Message Signed.
+     *   - signatureMode: "install", "account" or "both" (the install and the
+     *     account signature); any other value selects install.
+     */
+    @objc public func setPolicyMutator(_ mask: Int32, sign: Bool, signatureMode: String) {
         self.serviceMutator = PolicyMutator(proceedMask: mask,
                                             sign: sign,
-                                            useAccountSigning: useAccountSigning)
+                                            signatureMode: signatureMode)
     }
 
     /**

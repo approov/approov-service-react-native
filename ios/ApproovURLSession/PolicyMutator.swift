@@ -132,13 +132,34 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
      *   - sign:        `true` to sign the processed request (the default,
      *                  delegating to `ApproovDefaultMessageSigning`), `false` to
      *                  forward the request unmodified and unsigned.
+     *   - useAccountSigning: `true` for the account signature, `false` for the
+     *                  install signature.
      */
-    public init(proceedMask: Int32, sign: Bool = true, useAccountSigning: Bool = false) {
+    public convenience init(proceedMask: Int32, sign: Bool = true, useAccountSigning: Bool = false) {
+        self.init(proceedMask: proceedMask, sign: sign, signatureMode: useAccountSigning ? "account" : "install")
+    }
+
+    /**
+     * Constructs a `PolicyMutator` driven by the supplied proceed bitmask, with
+     * the signatures selected by a signature mode.
+     *
+     * - Parameters:
+     *   - proceedMask:   bitmask of failure-status bits (see the `BIT_*` constants)
+     *                    that should PROCEED rather than BLOCK.
+     *   - sign:          `true` to sign the processed request, `false` to forward
+     *                    the request unmodified and unsigned.
+     *   - signatureMode: "account" for the account signature, "both" for the
+     *                    install and the account signature, anything else for the
+     *                    install signature.
+     */
+    public init(proceedMask: Int32, sign: Bool = true, signatureMode: String) {
         self.proceedMask = proceedMask
         self.sign = sign
         var factory = ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-        if useAccountSigning {
+        if signatureMode == "account" {
             factory = factory.setUseAccountMessageSigning()
+        } else if signatureMode == "both" {
+            factory = factory.setUseInstallAndAccountMessageSigning()
         }
         self.signer = ApproovDefaultMessageSigning().setDefaultFactory(factory)
     }

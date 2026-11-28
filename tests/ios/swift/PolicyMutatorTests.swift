@@ -319,6 +319,43 @@ private func testSignTrueDelegatesToTheSigner() throws {
                "sign:true must invoke the message signer (build a signature base)")
 }
 
+private func signatureMembers(_ request: URLRequest) -> Set<String> {
+    let header = request.value(forHTTPHeaderField: "Signature") ?? ""
+    var names = Set<String>()
+    for name in ["install", "account"] where header.contains("\(name)=:") {
+        names.insert(name)
+    }
+    return names
+}
+
+private func testSignatureModesSelectTheSignatures() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+    ApproovServiceStubState.accountSignatureBase64 = Data("account-signature".utf8).base64EncodedString()
+
+    let expected: [(String, Set<String>)] = [("install", ["install"]), ("account", ["account"]),
+                                             ("both", ["install", "account"]), ("unknown", ["install"])]
+    for (mode, names) in expected {
+        let mutator = PolicyMutator(proceedMask: PolicyMutator.BIT_MITM_DETECTED, sign: true, signatureMode: mode)
+        let signed = try mutator.handleInterceptorProcessedRequest(signableRequestFixture(), changes: defaultChanges())
+        assertTrue(signatureMembers(signed) == names, "signature mode \(mode) should add \(names), got \(signatureMembers(signed))")
+    }
+
+    // the bridge accepts the mode, and the older entry point keeps working
+    let bridge = ApproovServiceMutatorBridge.shared
+    let request = signableRequestFixture()
+    bridge.setPolicyMutator(PolicyMutator.BIT_MITM_DETECTED, sign: true, signatureMode: "both")
+    let bothSigned = try bridge.serviceMutator.handleInterceptorProcessedRequest(request, changes: defaultChanges())
+    assertTrue(signatureMembers(bothSigned) == ["install", "account"], "The bridge should install a mutator that signs both")
+    bridge.setPolicyMutator(PolicyMutator.BIT_MITM_DETECTED, sign: true, useAccountSigning: true)
+    let accountSigned = try bridge.serviceMutator.handleInterceptorProcessedRequest(request, changes: defaultChanges())
+    assertTrue(signatureMembers(accountSigned) == ["account"], "The older bridge entry point should still select account")
+    bridge.setPolicyMutator(PolicyMutator.BIT_MITM_DETECTED, sign: false, signatureMode: "both")
+    let unsigned = try bridge.serviceMutator.handleInterceptorProcessedRequest(request, changes: defaultChanges())
+    assertTrue(signatureMembers(unsigned).isEmpty, "sign:false should not sign in any mode")
+    bridge.resetToDefault()
+}
+
 private func testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail() {
     let bridge = ApproovServiceMutatorBridge.shared
 
@@ -420,6 +457,7 @@ struct PolicyMutatorTestsRunner {
             try testSignFalseForwardsRequestUnchanged()
             try testSignTrueDelegatesToTheSigner()
             try testStandardMutators()
+            try testSignatureModesSelectTheSignatures()
         } catch {
             fail("Unexpected Swift PolicyMutator test error: \(error)")
         }

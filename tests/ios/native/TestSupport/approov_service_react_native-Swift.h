@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
                                              queryKey:(NSString *)queryKey
                                          errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign useAccountSigning:(BOOL)useAccountSigning;
+- (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign signatureMode:(NSString *)signatureMode;
 - (void)resetToDefault;
 - (BOOL)handlePinningShouldProcessRequest:(NSURLRequest *)request;
 @property (nonatomic, readonly) BOOL isDefaultMutator;
@@ -52,5 +53,6 @@ FOUNDATION_EXPORT NSUInteger ApproovMutatorBridgeResetToDefaultCount(void);
 FOUNDATION_EXPORT NSUInteger ApproovMutatorBridgeSetPolicyMutatorCount(void);
 FOUNDATION_EXPORT int32_t ApproovMutatorBridgeLastPolicyMutatorMask(void);
 FOUNDATION_EXPORT BOOL ApproovMutatorBridgeLastPolicyMutatorSign(void);
+FOUNDATION_EXPORT NSString *_Nullable ApproovMutatorBridgeLastPolicyMutatorSignatureMode(void);
 
 NS_ASSUME_NONNULL_END

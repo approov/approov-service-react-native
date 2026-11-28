@@ -2465,6 +2465,29 @@ static void TestSetServiceMutatorTypeValidatesMask(void) {
   ApproovMutatorBridgeReset();
 }
 
+// The signature mode reaches the bridge: account and both as given, anything else as install.
+static void TestSetServiceMutatorTypeMapsSignatureMode(void) {
+  NSArray<NSArray<NSString *> *> *cases = @[
+    @[ @"install", @"install" ], @[ @"account", @"account" ], @[ @"both", @"both" ],
+    @[ @"other", @"install" ]
+  ];
+  for (NSArray<NSString *> *modeCase in cases) {
+    ApproovService *service = FreshService();
+    ApproovMutatorBridgeReset();
+    AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+      [service setServiceMutatorType:8.0  // BIT_NO_NETWORK (1 << 3)
+                                sign:YES
+                       signatureMode:modeCase[0]
+                            resolver:resolve
+                            rejecter:reject];
+    });
+    AssertEqualObjects(modeCase[1], ApproovMutatorBridgeLastPolicyMutatorSignatureMode(),
+                       [NSString stringWithFormat:@"signature mode %@ should reach the bridge as %@",
+                                                  modeCase[0], modeCase[1]]);
+  }
+  ApproovMutatorBridgeReset();
+}
+
 // getServerAdjustedCurrentTimeMS rejects before initialization and in bypass mode, and
 // resolves a time in milliseconds when Approov is enabled.
 static void TestGetServerAdjustedCurrentTimeMS(void) {
@@ -2937,6 +2960,7 @@ int main(void) {
       ^{ TestInitializeResetsServiceMutatorOnReinitialization(); },
       ^{ TestSetTokenHeaderTreatsNilPrefixAsEmptyString(); },
       ^{ TestSetServiceMutatorTypeValidatesMask(); },
+      ^{ TestSetServiceMutatorTypeMapsSignatureMode(); },
       ^{ TestGetServerAdjustedCurrentTimeMS(); },
       ^{ TestFetchWithApproovRejectsNonHTTPURLs(); },
       ^{ TestMockStatusCompletionHandlersFire(); },

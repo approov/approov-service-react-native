@@ -14,6 +14,7 @@ static NSUInteger gResetToDefaultCount = 0;
 static NSUInteger gSetPolicyMutatorCount = 0;
 static int32_t gLastPolicyMutatorMask = 0;
 static BOOL gLastPolicyMutatorSign = NO;
+static NSString *gLastPolicyMutatorSignatureMode = nil;
 static BOOL gIsDefaultMutator = YES;
 
 @implementation ApproovServiceMutatorBridge
@@ -170,9 +171,14 @@ static NSInteger sStubLogLevel = 2;
 // config-change re-initialization triggers the mutator reset. Swallowing the calls
 // silently would leave that integration point untested.
 - (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign useAccountSigning:(BOOL)useAccountSigning {
+  [self setPolicyMutator:mask sign:sign signatureMode:(useAccountSigning ? @"account" : @"install")];
+}
+
+- (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign signatureMode:(NSString *)signatureMode {
   gSetPolicyMutatorCount += 1;
   gLastPolicyMutatorMask = mask;
   gLastPolicyMutatorSign = sign;
+  gLastPolicyMutatorSignatureMode = [signatureMode copy];
   gIsDefaultMutator = NO;
 }
 
@@ -199,6 +205,7 @@ void ApproovMutatorBridgeReset(void) {
   gSetPolicyMutatorCount = 0;
   gLastPolicyMutatorMask = 0;
   gLastPolicyMutatorSign = NO;
+  gLastPolicyMutatorSignatureMode = nil;
   gIsDefaultMutator = YES;
 }
 
@@ -216,6 +223,10 @@ int32_t ApproovMutatorBridgeLastPolicyMutatorMask(void) {
 
 BOOL ApproovMutatorBridgeLastPolicyMutatorSign(void) {
   return gLastPolicyMutatorSign;
+}
+
+NSString *ApproovMutatorBridgeLastPolicyMutatorSignatureMode(void) {
+  return gLastPolicyMutatorSignatureMode;
 }
 
 void ApproovMutatorBridgeSetProcessRequestHandler(

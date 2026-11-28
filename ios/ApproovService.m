@@ -480,7 +480,8 @@ RCT_EXPORT_METHOD(isApproovEnabled : (RCTPromiseResolveBlock)resolve
  *
  * @param mask     the proceed bitmask, or -1 to restore the default mutator
  * @param sign     whether the processed request should be message signed
- * @param signatureMode  @"account" for the account signature, otherwise install
+ * @param signatureMode  @"account" for the account signature, @"both" for the
+ *                       install and the account signature, otherwise install
  * @param resolve  called on success
  * @param reject   called on failure
  */
@@ -529,12 +530,15 @@ RCT_EXPORT_METHOD(setServiceMutatorType : (double)mask
       [[ApproovServiceMutatorBridge shared] resetToDefault];
       ApproovLogI(@"setServiceMutatorType: restored default mutator");
     } else {
-      BOOL useAccount = [@"account" isEqualToString:signatureMode];
+      NSString *mode = @"install";
+      if ([@"account" isEqualToString:signatureMode] || [@"both" isEqualToString:signatureMode]) {
+        mode = signatureMode;
+      }
       [[ApproovServiceMutatorBridge shared] setPolicyMutator:(int32_t)maskValue
                                                         sign:sign
-                                          useAccountSigning:useAccount];
+                                               signatureMode:mode];
       ApproovLogI(@"setServiceMutatorType: mask=%ld sign=%@ mode=%@", (long)maskValue,
-                  sign ? @"YES" : @"NO", useAccount ? @"account" : @"install");
+                  sign ? @"YES" : @"NO", mode);
     }
     resolve(nil);
   } @catch (NSException *exception) {

@@ -25,16 +25,15 @@ This function returns a `Promise` that is resolved when the operation is complet
 
 Passing an empty config string leaves the React Native service layer initialized while disabling Approov SDK processing. In that mode requests are forwarded as standard network traffic without Approov token injection, secure string substitution, message signing, or dynamic pinning.
 
-This empty-config mode is intended as a bootstrap or bypass state for advanced integrations. A later call to `initialize()` with a non-empty valid config string is allowed and will then enable the native Approov SDK. By contrast, reinitializing from one non-empty config string to a different non-empty config string still rejects unless you are intentionally using a supported `reinit...` comment flow with the same config.
+This empty-config mode is intended as a bootstrap or bypass state for advanced integrations. A later call to `initialize()` with a non-empty valid config string is allowed and will then enable the native Approov SDK. By contrast, reinitializing from one non-empty config string to a different non-empty config string still rejects.
 
 The optional `comment` parameter is an advanced native SDK feature and most applications should omit it. It is primarily intended for specialist initialization flows supported by the underlying Approov SDK, such as:
 
-* comments starting with `reinit` to explicitly allow supported same-config runtime reinitialization
 * comments starting with `options:` to pass supported initialization options on the initial non-empty initialization call
 
 Repeated `options:...` calls are not a general runtime update mechanism and may fail even if the config string is unchanged. If you do not have a specific need for these features, pass nothing and let the default `null` value be used.
 
-> **The comment participates in the native SDK's already-initialized check.** Once the native SDK has been initialized, a later `initialize()` with the *same* config string is only accepted if the comment is identical to the one used on the first successful call, or starts with `reinit`. Any other comment — including passing `""` where `null` was used before, or vice versa — is reported by the native SDK as "already been initialized with a different configuration" and rejects the promise; the service layer leaves its own state untouched, so the previous configuration keeps working and a retry with the original comment succeeds. This matters because a React Native hot restart or an `ApproovProvider` remount re-runs `initialize()` against a native SDK that is still initialized from the previous JS run. `ApproovProvider` and `ApproovService.initialize()` both default the comment to `null` and forward it unchanged, so the default path is stable across restarts — but do not vary the comment between calls (for example by deriving it at runtime), or every re-initialization after the first will reject.
+> **The comment participates in the native SDK's already-initialized check.** Once the native SDK has been initialized, a later `initialize()` with the *same* config string is only accepted if the comment is identical to the one used on the first successful call. Any other comment, including passing `""` where `null` was used before or the reverse, is reported by the native SDK as "already been initialized with a different configuration" and rejects the promise; the service layer leaves its own state untouched, so the previous configuration keeps working and a retry with the original comment succeeds. This matters because a React Native hot restart or an `ApproovProvider` remount re-runs `initialize()` against a native SDK that is still initialized from the previous JS run. `ApproovProvider` and `ApproovService.initialize()` both default the comment to `null` and forward it unchanged, so the default path is stable across restarts. Do not vary the comment between calls (for example by deriving it at runtime), or every re-initialization after the first will reject.
 
 ## isInitialized
 Returns whether the React Native Approov service layer has been initialized.
@@ -268,15 +267,16 @@ ApproovService.removeExclusionURLRegex(urlRegex: string);
 Selects the active request-handling policy from JavaScript, replacing any previously installed service mutator, with no native mutator code required. The `mask` is a proceed-bitmask listing which Approov **failure** statuses may proceed rather than block the request; assemble it from `ApproovService.ReturnDecision` bits or pass an `ApproovService.MutatorPreset` value. This is the no-native-code alternative to registering a custom `ApproovServiceMutator`. Behaviour is identical on Android and iOS.
 
 ```Javascript
-ApproovService.setServiceMutatorType(mask: number, options?: { sign?: boolean });
+ApproovService.setServiceMutatorType(mask: number, options?: { sign?: boolean; signature?: 'install' | 'account' | 'both' });
 ```
 
 * `mask` (number): A bitwise-OR of `ApproovService.ReturnDecision` flags, or an `ApproovService.MutatorPreset` value. Each failure status **in** the mask proceeds; any failure status **not** in the mask blocks the request, which then surfaces as a failed `fetch()` (`IOException` / `Network request failed` on Android, an `NSError` failure on iOS).
 * `options.sign` (boolean, optional): Defaults to `true`, so a policy mutator installed with this call applies HTTP Message Signing. This is the opt-in route; the out-of-box default mutator does not sign. Pass `{ sign: false }` to proceed per the mask and send the request unsigned (for apps that sign elsewhere or must not double-sign). Ignored for `MutatorPreset.DEFAULT`, which restores the unsigned default.
+* `options.signature` (string, optional): The signature to add: `'install'` (the default), `'account'`, or `'both'`. With `'both'`, the request gets the install and the account signature. Ignored when `sign` is `false` and for `MutatorPreset.DEFAULT`.
 
-`SUCCESS` always proceeds with the signed token added, and `UNKNOWN_URL` / `UNPROTECTED_URL` always proceed unmodified (forwarded without a token). These three statuses are never maskable and are not exposed as flags. In the other direction, any failure status that has no proceed bit always blocks, even under `ALWAYS_PROCEED` — the policy fails closed rather than proceeding on a status it does not recognise. On iOS this applies today to `notInitialized`/`badKey`/`badPayload`; on both platforms it also applies to any status a later SDK adds without a corresponding bit. This matches the okhttp / urlsession service layers, whose default token-fetch handling blocks any status it does not explicitly allow. When a masked failure status proceeds, pair this call with `setUseApproovStatusIfNoToken(true)` to have the fetch-status string written into the token header; otherwise the token header is emitted empty.
+`SUCCESS` always proceeds with the signed token added, and `UNKNOWN_URL` / `UNPROTECTED_URL` always proceed unmodified (forwarded without a token). These three statuses are never maskable and are not exposed as flags. With a mask that is not `ALWAYS_PROCEED`, a failure status that has no proceed bit blocks the request. On iOS, this applies to `notInitialized`, `badKey` and `badPayload`. `ALWAYS_PROCEED` never blocks a request on a token fetch status, including a status that has no proceed bit. A pinning failure still stops the connection. When a masked failure status proceeds, pair this call with `setUseApproovStatusIfNoToken(true)` to have the fetch-status string written into the token header; otherwise the token header is emitted empty.
 
-`ApproovService.MutatorPreset.DEFAULT` (mask `-1`) restores the built-in default mutator, which performs message signing.
+`ApproovService.MutatorPreset.DEFAULT` (mask `-1`) restores the built-in default mutator, which does not sign requests.
 
 The mask is validated before it is applied. It must be a finite, integral 32-bit value, and it must not set any bit outside the defined `ReturnDecision` flags (bits 0-10, i.e. `0x7ff`) — apart from the `MutatorPreset.DEFAULT` sentinel `-1`. An undefined bit names no Approov status, so it could not grant proceed to anything; a mask carrying one would install a policy that silently blocks every failure status. Such a mask is rejected (the returned promise rejects with code `setServiceMutatorType`) rather than applied, so a typo cannot masquerade as a deliberate block-everything policy.
 
@@ -302,8 +302,8 @@ The mask is validated before it is applied. It must be a finite, integral 32-bit
 
 | Preset | Meaning |
 | :--- | :--- |
-| `DEFAULT` | Restore the built-in default (message-signing) mutator (mask `-1`). |
-| `ALWAYS_PROCEED` | Proceed on every *maskable* failure status. Any status with no proceed bit still **blocks** even under this preset (fail-closed); on iOS this applies to `notInitialized`/`badKey`/`badPayload`. Matches the okhttp / urlsession service layers. |
+| `DEFAULT` | Restore the built-in default mutator, which does not sign (mask `-1`). |
+| `ALWAYS_PROCEED` | Proceed on every failure status, including a status that has no proceed bit. It never blocks a request on a token fetch status. |
 | `PROCEED_IF_UNAVAILABLE` | Proceed only when the Approov service is unavailable (`NO_APPROOV_SERVICE`). |
 | `PROCEED_DEV_CLEARTEXT` | Proceed on `BAD_URL`, forwarding non-`https` traffic; development only. |
 
@@ -418,6 +418,15 @@ ApproovService.getLastARC();
 This function returns a `Promise` providing the result.
 
 The ARC code should ideally be returned from your server as part of a rejected API call (such as for an invalid JWT token or missing token). However, if you are unable to customize your server response to include the ARC code (for example, when using a WAF service), you can use this method to obtain the ARC code. Be aware that if the device has recently experienced a network transition or temporary connectivity loss and a request has been made without an Approov Token, you might receive an incorrect or outdated ARC code from this method if connectivity is available at the time the call is made.
+
+## getServerAdjustedCurrentTimeMS
+Gets the current time in milliseconds since the epoch, corrected to the Approov servers' clock.
+
+```Javascript
+ApproovService.getServerAdjustedCurrentTimeMS();
+```
+
+This function returns a `Promise` that resolves with a number. If the server time is not available, the value comes from the device clock. The promise rejects before initialization and when Approov is not enabled (empty config). Message signatures take their `created` and `expires` times from the same clock.
 
 ## setInstallAttrsInToken
 Sets an [install attributes token](https://ext.approov.io/docs/latest/approov-usage-documentation/#application-installation-attributes) to be sent to the server and associated with this particular

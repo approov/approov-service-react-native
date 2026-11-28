@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.7.0] - YYYY-MM-DD
+
+- **Breaking: Approov SDK 3.7.0 and iOS 12**: the package uses Approov SDK 3.7.0 on Android and iOS. The minimum iOS version is now 12.0.
+- **Added: combined message signer**: `setServiceMutatorType(mask, { signature: 'both' })` adds the install and the account signature. Natively, `ApproovDefaultMessageSigning.combined()` and `combined(decisions)` (Android) or `combined(decisions:)` (iOS) do the same with the decisions you pass. See [Message Signing](USAGE.md#message-signing).
+- **Added: standard native mutators**: `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` (Android), `.CLOSE_FAILURE` and `.ALWAYS_PROCEED` (iOS). `DEFAULT` does not change.
+- **Added: `getServerAdjustedCurrentTimeMS()`**: the current time corrected to the Approov servers' clock. See [REFERENCE.md](REFERENCE.md#getserveradjustedcurrenttimems).
+- **Changed: signature times**: message signatures take their `created` and `expires` times from the Approov servers' clock. If the server time is not available, they use the device clock.
+- **Changed: `MutatorPreset.ALWAYS_PROCEED` never blocks a request on a token fetch status**: on iOS, `notInitialized`, `badKey` and `badPayload` now proceed. Other masks do not change.
+- **Changed: missing signature logs**: the service layer logs a missing install or account signature as a warning once per process. It logs a request sent unsigned as an error once per process, and later occurrences at debug level.
+- **Fixed: signed target URI (iOS)**: the signed `@target-uri` leaves out an explicit default port (`:443` for `https`, `:80` for `http`), as on Android.
+- **Fixed: malformed install signature (iOS)**: the service layer sends the request without that signature, and the app continues.
+
 ## [3.5.18] - 2026-10-05
 
 - **Added: Jest mock for app unit tests**: `@approov/approov-service-react-native/jest` is a CommonJS mock of the package that loads under Jest (including `jest-expo`) without transform settings or the native module. Register it with `jest.mock` in a setup file; see "Testing with Jest" in USAGE.md.
@@ -81,7 +93,7 @@
 - Shaded and relocated the BouncyCastle dependency (`io.approov.internal.bouncycastle`) to prevent version collisions for consuming applications.
 
 ## [3.5.13] - 2026-04-12
-- **Initialization Comment Bridging**: Extended the public React Native `ApproovService.initialize()` API and `ApproovProvider` to accept an optional nullable `comment` parameter and forward it to the native Approov SDK. This enables advanced SDK comments such as explicit `reinit...` runtime reinitialization and initial-call `options:...` configuration while remaining optional for normal app startup.
+- **Initialization Comment Bridging**: Extended the public React Native `ApproovService.initialize()` API and `ApproovProvider` to accept an optional nullable `comment` parameter and forward it to the native Approov SDK. This enables advanced SDK comments such as initial-call `options:...` configuration while remaining optional for normal app startup.
 - **Public Initialization Status Methods**: Added `ApproovService.isInitialized()` and `ApproovService.isApproovEnabled()` to the public React Native API so JavaScript can distinguish between service-layer initialization and active native Approov protection, matching the sibling URLSession and OkHttp service layers more closely.
 - **Missing Token Artifact Handling Alignment**: Updated Android and iOS request interception so when a request is allowed to proceed without a usable Approov token or trace ID, the corresponding headers are omitted rather than being sent with empty values. This matches the sibling URLSession and OkHttp service layers more closely and is now covered by explicit mini-sdk and native regression tests.
 - **Secure String Key Handling Clarification**: React Native now explicitly distinguishes a non-existent key from an invalid key: unknown keys resolve `null`, while invalid keys reject with a permanent `BAD_KEY` error without crashing the service layer.

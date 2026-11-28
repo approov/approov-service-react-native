@@ -222,12 +222,19 @@ await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: true, 
 // Account message signing instead of the install key:
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { signature: 'account' });
 
+// The install and the account signature, with decisions that never stop a request:
+await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.ALWAYS_PROCEED, { signature: 'both' });
+
 // Turn signing back off (forward unsigned), or restore the unsigned default mutator:
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: false });
 await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.DEFAULT);
 ```
 
 `signature` is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT` (which restores the unsigned default mutator). The behaviour is identical on Android and iOS.
+
+With `'both'`, the `Signature` and `Signature-Input` headers have two members, `install` and `account`. If one signature is not available, the service layer sends the request with the other one. If no signature is available, it sends the request unsigned. The service layer logs a missing install or account signature as a warning once per process. It logs a request sent unsigned as an error once per process. It logs later occurrences at debug level.
+
+The `created` and `expires` times of a signature come from the Approov servers' clock. See [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems). If the server time is not available, they come from the device clock. The signed `@target-uri` leaves out an explicit default port (`:443` for `https`, `:80` for `http`).
 
 For the failure-status mask, the security warning on masking `MITM_DETECTED`/`REJECTED`, and how a proceeding request reports its status to the backend, see the [Approov Service Mutator](#approov-service-mutator) section below. Reach for a native `ApproovServiceMutator` (the platform examples further down) only when you need fully custom per-request logic.
 
@@ -353,7 +360,7 @@ await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.PROCEED_
 | Preset | Effect |
 | :--- | :--- |
 | `DEFAULT` | Restore the built-in default mutator (the standard behaviour described under *Default Behavior* above). Requests are forwarded unsigned. |
-| `ALWAYS_PROCEED` | Proceed on every **maskable** failure status — includes `MITM_DETECTED` and `REJECTED` (read the warning below). Note: any status with no proceed bit still blocks even under this preset; on iOS this applies to `notInitialized`/`badKey`/`badPayload`. |
+| `ALWAYS_PROCEED` | Proceed on every failure status, including `MITM_DETECTED` and `REJECTED` (read the warning below) and any status that has no proceed bit. A token fetch status never blocks the request. A pinning failure still stops the connection. |
 | `PROCEED_IF_UNAVAILABLE` | Proceed only when the Approov service itself is unavailable (`NO_APPROOV_SERVICE`). Note this is not the offline case: a device without connectivity yields `NO_NETWORK`, which this preset blocks — add `ReturnDecision.NO_NETWORK` to the mask if you also want to tolerate offline devices. |
 | `PROCEED_DEV_CLEARTEXT` | Proceed on `BAD_URL` (non-`https` traffic, e.g. Metro dev servers); the request still runs through the Approov pipeline. Development only. |
 
@@ -384,7 +391,7 @@ ApproovService.setUseApproovStatusIfNoToken(true);
 
 **Signing.** `options.sign` defaults to `true`, so a policy mutator installed with `setServiceMutatorType` applies HTTP Message Signing. This is the opt-in route: the out-of-box default does not sign. Pass `{ sign: false }` to proceed per the mask and send the request **unsigned**, for apps that sign elsewhere or must not double-sign. `sign` is ignored for `MutatorPreset.DEFAULT`, which restores the unsigned default mutator.
 
-**Signature type.** `options.signature` selects which HTTP Message Signature the installed mutator produces: `'install'` (the default, the per-installation Secure Enclave/TEE key, strong non-repudiation) or `'account'` (the shared account HMAC-SHA256 key delivered on a successful attestation). It is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT`. See [Enabling message signing from JavaScript](#enabling-message-signing-from-javascript-no-native-code) for worked examples.
+**Signature type.** `options.signature` selects which HTTP Message Signature the installed mutator produces: `'install'` (the default, the per-installation Secure Enclave/TEE key, strong non-repudiation), `'account'` (the shared account HMAC-SHA256 key delivered on a successful attestation), or `'both'` (the install and the account signature). It is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT`. See [Enabling message signing from JavaScript](#enabling-message-signing-from-javascript-no-native-code) for worked examples.
 
 ```javascript
 const RD = ApproovService.ReturnDecision;
@@ -562,6 +569,26 @@ import { ApproovService } from '@approov/approov-service-react-native';
 await ApproovService.initialize('<your-config-string>');
 ApproovService.setUseApproovStatusIfNoToken(true);
 ```
+
+### Standard Mutators and the Combined Signer
+
+The native standard mutators give named decisions. `CLOSE_FAILURE` is the default decisions (`DEFAULT` is the same mutator). `ALWAYS_PROCEED` never stops a request on a token fetch status. Neither signs requests.
+
+The combined signer adds the install and the account signature, and makes the decisions of the mutator that you give it. It is the native equivalent of `setServiceMutatorType(mask, { signature: 'both' })`. Install it after initialization, as with any native mutator.
+
+```java
+// Android
+ApproovService.setServiceMutator(
+    ApproovDefaultMessageSigning.combined(ApproovServiceMutator.ALWAYS_PROCEED));
+```
+
+```swift
+// iOS
+ApproovServiceMutatorBridge.shared.serviceMutator =
+    ApproovDefaultMessageSigning.combined(decisions: .ALWAYS_PROCEED)
+```
+
+`combined()` with no argument makes the default decisions.
 
 ### Customizing Mutators with Message Signing
 

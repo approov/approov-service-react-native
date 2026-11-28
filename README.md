@@ -2,9 +2,9 @@
 
 ![React Native](https://img.shields.io/badge/React%20Native-0.76%2B-61DAFB?logo=react&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-minSdk%2025-3DDC84?logo=android&logoColor=white)
-![iOS](https://img.shields.io/badge/iOS-11.0%2B-000000?logo=apple&logoColor=white)
+![iOS](https://img.shields.io/badge/iOS-12.0%2B-000000?logo=apple&logoColor=white)
 ![npm](https://img.shields.io/npm/v/%40approov%2Fapproov-service-react-native?logo=npm&color=CB3837)
-![Approov SDK](https://img.shields.io/badge/Approov%20SDK-3.5.3-0055CC)
+![Approov SDK](https://img.shields.io/badge/Approov%20SDK-3.7.0-0055CC)
 ![Message Signing](https://img.shields.io/badge/Message%20Signing-RFC%209421-6A1B9A)
 ![CI](https://github.com/approov/approov-service-react-native/actions/workflows/build_and_test.yml/badge.svg)
 

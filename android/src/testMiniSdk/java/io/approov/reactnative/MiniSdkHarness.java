@@ -67,7 +67,8 @@ final class MiniSdkHarness {
 
     /**
      * Creates a layer service and initializes it, and so the mini-SDK, with the current scenario.
-     * A reinit comment lets every test initialize again.
+     * The layer state is reset first, and the same config with the default comment is accepted
+     * again by the mini-SDK, so every test can initialize.
      */
     static ApproovService initializedService(ReactApplicationContext context) throws Exception {
         resetServiceState();
@@ -90,7 +91,7 @@ final class MiniSdkHarness {
             done.countDown();
             return null;
         }).when(promise).reject(any(String.class), any(String.class), any(WritableMap.class));
-        service.initialize(config, "reinit-" + UUID.randomUUID(), promise);
+        service.initialize(config, null, promise);
         assertTrue("initialize did not complete", done.await(5, TimeUnit.SECONDS));
         if (rejection.get() != null)
             fail("initialize rejected: " + rejection.get());

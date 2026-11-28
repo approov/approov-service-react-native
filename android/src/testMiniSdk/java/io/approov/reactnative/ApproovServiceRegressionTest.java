@@ -455,7 +455,7 @@ public class ApproovServiceRegressionTest {
             .thenThrow(new IllegalStateException("pins unavailable"));
         Promise promise = mock(Promise.class);
 
-        service.initialize(MiniSdkHarness.CONFIG, "reinit-pins-unavailable", promise);
+        service.initialize(MiniSdkHarness.CONFIG, null, promise);
 
         // rejected, and for the pin failure, not some other reason
         verify(promise).reject(org.mockito.ArgumentMatchers.eq("initialize"),

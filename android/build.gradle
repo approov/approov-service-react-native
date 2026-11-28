@@ -53,8 +53,8 @@ if (localProperties.getProperty('miniSdkAndroidRoot') != null) {
     candidateMiniSdkRoots << new File(projectDir, localProperties.getProperty('miniSdkAndroidRoot'))
 }
 candidateMiniSdkRoots += [
-    new File(projectDir, '../../core-service-layers-testing/mini-sdk/android'),
-    new File(projectDir, '../core-service-layers-testing/mini-sdk/android'),
+    new File(projectDir, '../../core-service-layers-testing/mini-sdk-3.7.0/android'),
+    new File(projectDir, '../core-service-layers-testing/mini-sdk-3.7.0/android'),
 ]
 def miniSdkAndroidRoot = candidateMiniSdkRoots.find { it.exists() }?.absoluteFile
 def miniSdkApproovJar = miniSdkAndroidRoot ? new File(miniSdkAndroidRoot, 'approov-sdk/build/intermediates/runtime_library_classes_jar/debug/bundleLibRuntimeToJarDebug/classes.jar') : null
@@ -63,7 +63,7 @@ def miniSdkApproovJar = miniSdkAndroidRoot ? new File(miniSdkAndroidRoot, 'appro
 // have it: without this check a missing checkout would silently drop most of the Android tests.
 // Only a standalone build of this library checks, never an app that includes it.
 if ((project == rootProject) && (miniSdkAndroidRoot == null) && (System.getenv('CI') != null)) {
-    throw new GradleException('The Approov mini-SDK (core-service-layers-testing/mini-sdk/android) is required on CI')
+    throw new GradleException('The Approov mini-SDK (core-service-layers-testing/mini-sdk-3.7.0/android) is required on CI')
 }
 
 android {
@@ -137,7 +137,7 @@ dependencies {
     //noinspection GradleDynamicVersion
     implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation 'com.facebook.react:react-android:+'
-    api 'io.approov:approov-android-sdk:3.5.3'
+    api 'io.approov:approov-android-sdk:3.7.0'
     if (findProject(':rn-fetch-blob') != null) {
         implementation project(path: ':rn-fetch-blob')  // From node_modules
     } else {

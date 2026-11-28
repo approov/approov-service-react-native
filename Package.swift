@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "approov-service-react-native",
     platforms: [
-        .iOS(.v11)
+        .iOS(.v12)
     ],
     products: [
         .library(
@@ -14,7 +14,7 @@ let package = Package(
     ],
     dependencies: [
         // Approov native SDK
-        .package(url: "https://github.com/approov/approov-ios-sdk.git", from: "3.5.3"),
+        .package(url: "https://github.com/approov/approov-ios-sdk.git", from: "3.7.0"),
         // Structured headers
         .package(url: "https://github.com/apple/swift-http-structured-headers.git", from: "1.4.0")
     ],

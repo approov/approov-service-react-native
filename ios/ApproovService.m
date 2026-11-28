@@ -543,6 +543,42 @@ RCT_EXPORT_METHOD(setServiceMutatorType : (double)mask
 }
 
 /**
+ * Gets the current time adjusted to the Approov servers' clock, in milliseconds
+ * since the epoch. Message signatures take their created and expires times from
+ * it. If the Approov SDK gives no time, the result is the device clock.
+ *
+ * @param resolve is used if the operation resolved without error (returns
+ * NSNumber)
+ * @param reject is used if Approov is not initialized or is disabled
+ */
+RCT_EXPORT_METHOD(getServerAdjustedCurrentTimeMS : (RCTPromiseResolveBlock)
+                      resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  if (!isInitialized) {
+    NSError *error =
+        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
+                                   code:0
+                               userInfo:[self errorUserInfo:NO]];
+    reject(@"getServerAdjustedCurrentTimeMS", @"Approov is not initialized",
+           error);
+    return;
+  }
+  if (!ApproovIsEnabled()) {
+    NSError *error =
+        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
+                                   code:0
+                               userInfo:[self errorUserInfo:NO]];
+    reject(@"getServerAdjustedCurrentTimeMS", @"Approov is disabled", error);
+    return;
+  }
+  int64_t time = [Approov getServerAdjustedCurrentTimeMS];
+  if (time <= 0) {
+    // use the device clock if the SDK gives no time
+    time = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
+  }
+  resolve(@(time));
+}
+
+/**
  * Gets the last ARC (Attestation Response Code) code.
  *
  * @param resolve is used if the operation resolved without error (returns
@@ -2071,6 +2107,10 @@ RCT_EXPORT_METHOD(updateClientFactory : (BOOL)wrapExisting resolve : (
   ApproovLogI(@"updateClientFactory (iOS stub) called with wrapExisting: %@",
               wrapExisting ? @"YES" : @"NO");
   resolve(@YES);
+}
+
++ (BOOL)sharedApproovEnabled {
+  return ApproovIsEnabled();
 }
 
 + (NSString *)getInstallMessageSignature:(NSString *)message {

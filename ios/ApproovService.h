@@ -114,6 +114,11 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 /// @return a set of exclusion URL regexs
 + (NSMutableSet<NSString *> * _Nullable)sharedExclusionURLRegexs;
 
+/// Returns whether Approov is initialized with a configuration, so is not in bypass mode.
+///
+/// @return YES if Approov protection is enabled
++ (BOOL)sharedApproovEnabled;
+
 /// Gets the signature for the given message using the install private key.
 ///
 /// @param message is the message to be signed

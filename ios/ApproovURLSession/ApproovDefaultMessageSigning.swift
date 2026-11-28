@@ -14,6 +14,7 @@
 // ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 // THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+import Approov
 import CommonCrypto
 import Foundation
 import os.log
@@ -262,6 +263,40 @@ public class ApproovDefaultMessageSigning: ApproovServiceMutator, CustomStringCo
         }
 
         return request
+    }
+
+    // whether the device clock warning has been logged in this process, guarded by clockLogLock
+    private static let clockLogLock = NSLock()
+    private static var deviceClockWarned = false
+
+    static func resetDeviceClockWarningForTesting() {
+        clockLogLock.lock()
+        deviceClockWarned = false
+        clockLogLock.unlock()
+    }
+
+    /**
+     * Gets the current time from the Approov SDK, adjusted to the Approov servers' clock. If Approov is
+     * not enabled or the SDK gives no time, the result is the device clock, with one warning per process.
+     *
+     * @return the current time in milliseconds since the epoch
+     */
+    static func serverAdjustedTimeMS() -> Int64 {
+        if ApproovService.sharedApproovEnabled() {
+            let time = Approov.getServerAdjustedCurrentTimeMS()
+            if time > 0 {
+                return time
+            }
+        }
+        clockLogLock.lock()
+        let firstUse = !deviceClockWarned
+        deviceClockWarned = true
+        clockLogLock.unlock()
+        if firstUse {
+            ApproovServiceMutatorBridge.logWarning("Approov server time is not available. Signing uses the device clock.",
+                                                   component: "MessageSigning")
+        }
+        return Int64(Date().timeIntervalSince1970 * 1000)
     }
 
     /**
@@ -533,7 +568,8 @@ public class SignatureParametersFactory {
         requestParameters.setAlg(useAccountMessageSigning ? ApproovDefaultMessageSigning.ALG_HS256 : ApproovDefaultMessageSigning.ALG_ES256)
 
         if addCreated || expiresLifetime > 0 {
-            let currentTime = Int64(Date().timeIntervalSince1970)
+            // the times follow the Approov servers' clock, so a wrong device clock does not matter
+            let currentTime = ApproovDefaultMessageSigning.serverAdjustedTimeMS() / 1000
             if addCreated {
                 requestParameters.setCreated(currentTime)
             }
@@ -687,6 +723,11 @@ class ApproovURLSessionComponentProvider: ComponentProvider {
         }
         if components.host != nil && components.percentEncodedPath.isEmpty {
             components.percentEncodedPath = "/"
+        }
+        // leave out the port when it is the default port of the scheme
+        let scheme = components.scheme?.lowercased()
+        if let port = components.port, ((scheme == "https") && (port == 443)) || ((scheme == "http") && (port == 80)) {
+            components.port = nil
         }
         return components.string ?? url.absoluteString
     }

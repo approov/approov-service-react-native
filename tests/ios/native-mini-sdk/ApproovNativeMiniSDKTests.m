@@ -38,6 +38,8 @@ extern NSMutableSet<NSString *> *exclusionURLRegexs;
            rejecter:(RCTPromiseRejectBlock)reject;
 - (void)getLastARC:(RCTPromiseResolveBlock)resolve
           rejecter:(RCTPromiseRejectBlock)reject;
+- (void)getServerAdjustedCurrentTimeMS:(RCTPromiseResolveBlock)resolve
+                              rejecter:(RCTPromiseRejectBlock)reject;
 - (void)fetchToken:(NSString *)url
           resolver:(RCTPromiseResolveBlock)resolve
           rejecter:(RCTPromiseRejectBlock)reject;
@@ -2463,6 +2465,35 @@ static void TestSetServiceMutatorTypeValidatesMask(void) {
   ApproovMutatorBridgeReset();
 }
 
+// getServerAdjustedCurrentTimeMS rejects before initialization and in bypass mode, and
+// resolves a time in milliseconds when Approov is enabled.
+static void TestGetServerAdjustedCurrentTimeMS(void) {
+  ApproovService *service = FreshService();
+  NSDictionary *notInitialized = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getServerAdjustedCurrentTimeMS:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"getServerAdjustedCurrentTimeMS", notInitialized[@"code"],
+                     @"getServerAdjustedCurrentTimeMS should reject before initialization");
+
+  AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service initialize:@"" comment:nil resolver:resolve rejecter:reject];
+  });
+  NSDictionary *bypass = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getServerAdjustedCurrentTimeMS:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"getServerAdjustedCurrentTimeMS", bypass[@"code"],
+                     @"getServerAdjustedCurrentTimeMS should reject in bypass mode");
+
+  service = FreshService();
+  InitializeService(service, nil);
+  NSDictionary *enabled = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getServerAdjustedCurrentTimeMS:resolve rejecter:reject];
+  });
+  id value = enabled[@"value"];
+  AssertTrue([value isKindOfClass:[NSNumber class]] && ([value longLongValue] > 1000000000000LL),
+             @"getServerAdjustedCurrentTimeMS should resolve a time in milliseconds");
+}
+
 // fetchWithApproov rejects non-HTTP URLs (e.g. file://) with a clear error code
 // rather than crashing or proceeding with a nil host.
 static void TestFetchWithApproovRejectsNonHTTPURLs(void) {
@@ -2906,6 +2937,7 @@ int main(void) {
       ^{ TestInitializeResetsServiceMutatorOnReinitialization(); },
       ^{ TestSetTokenHeaderTreatsNilPrefixAsEmptyString(); },
       ^{ TestSetServiceMutatorTypeValidatesMask(); },
+      ^{ TestGetServerAdjustedCurrentTimeMS(); },
       ^{ TestFetchWithApproovRejectsNonHTTPURLs(); },
       ^{ TestMockStatusCompletionHandlersFire(); },
       ^{ TestMockErrorCompletionHandlersFire(); },

@@ -3,6 +3,7 @@ import Foundation
 enum ApproovServiceStubState {
     static var exclusionRegexs = NSMutableSet()
     static var useApproovStatusIfNoToken = false
+    static var approovEnabled = false
     static var installSignatureBase64: String?
     static var accountSignatureBase64: String?
     static var lastInstallMessage: String?
@@ -11,6 +12,7 @@ enum ApproovServiceStubState {
     static func reset() {
         exclusionRegexs = NSMutableSet()
         useApproovStatusIfNoToken = false
+        approovEnabled = false
         installSignatureBase64 = nil
         accountSignatureBase64 = nil
         lastInstallMessage = nil
@@ -25,6 +27,10 @@ enum ApproovServiceStubState {
 
     @objc static func sharedUseApproovStatusIfNoToken() -> Bool {
         return ApproovServiceStubState.useApproovStatusIfNoToken
+    }
+
+    @objc static func sharedApproovEnabled() -> Bool {
+        return ApproovServiceStubState.approovEnabled
     }
 
     @objc static func getInstallMessageSignature(_ message: String) -> String? {

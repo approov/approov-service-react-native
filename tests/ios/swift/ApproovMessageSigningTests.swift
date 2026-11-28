@@ -783,6 +783,98 @@ private func testMutatorBridgePropagatesCustomFetchTokenErrors() {
                 "Permanent mutator errors should expose the general error type")
 }
 
+// records the bridge log lines written while the given block runs
+private func capturedLogLines(_ block: () throws -> Void) rethrows -> [(Int, String)] {
+    var lines: [(Int, String)] = []
+    let previousLevel = ApproovServiceMutatorBridge.logLevel
+    ApproovServiceMutatorBridge.logLevel = 0
+    ApproovServiceMutatorBridge.logSinkForTesting = { level, message in
+        lines.append((level, message))
+    }
+    defer {
+        ApproovServiceMutatorBridge.logSinkForTesting = nil
+        ApproovServiceMutatorBridge.logLevel = previousLevel
+    }
+    try block()
+    return lines
+}
+
+private func levels(containing text: String, in lines: [(Int, String)]) -> [Int] {
+    return lines.filter { $0.1.contains(text) }.map { $0.0 }
+}
+
+private func signedGet(_ url: String) throws -> URLRequest {
+    var request = URLRequest(url: URL(string: url)!)
+    request.httpMethod = "GET"
+    request.setValue("Bearer jwt-token", forHTTPHeaderField: "Approov-Token")
+    request.setValue("trace-123", forHTTPHeaderField: "Approov-TraceID")
+    return try defaultSigner().handleInterceptorProcessedRequest(request, changes: defaultChanges())
+}
+
+private func testSignatureTimesUseTheServerAdjustedTime() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+    ApproovServiceStubState.approovEnabled = true
+    Approov.serverAdjustedCurrentTimeMS = 1_000_000_000_123
+    defer { Approov.serverAdjustedCurrentTimeMS = 0 }
+
+    let signed = try signedGet("https://api.example.com/time")
+
+    let signatureInput = signed.value(forHTTPHeaderField: "Signature-Input")
+    assertTrue((signatureInput?.contains(";created=1000000000") == true) && (signatureInput?.contains(";expires=1000000015") == true),
+               "created and expires should follow the Approov server time (got \(signatureInput ?? "nil"))")
+    let message = ApproovServiceStubState.lastInstallMessage
+    assertTrue((message?.contains(";created=1000000000") == true) && (message?.contains(";expires=1000000015") == true),
+               "The signature base should carry the server adjusted times")
+}
+
+private func testSignatureTimesFallBackToTheDeviceClockWithOneWarning() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+    ApproovDefaultMessageSigning.resetDeviceClockWarningForTesting()
+    Approov.serverAdjustedCurrentTimeMS = 1_000_000_000_123
+    defer { Approov.serverAdjustedCurrentTimeMS = 0 }
+
+    let lines = try capturedLogLines {
+        // Approov not enabled: the SDK time is not used
+        let before = Int64(Date().timeIntervalSince1970)
+        let signed = try signedGet("https://api.example.com/time")
+        assertFalse(signed.value(forHTTPHeaderField: "Signature-Input")?.contains("created=1000000000") == true,
+                    "The SDK time should not be used when Approov is not enabled")
+        assertTrue(signed.value(forHTTPHeaderField: "Signature-Input")?.contains("created=\(before)") == true
+                   || signed.value(forHTTPHeaderField: "Signature-Input")?.contains("created=\(before + 1)") == true,
+                   "created should follow the device clock when Approov is not enabled")
+
+        // Approov enabled but no time from the SDK
+        ApproovServiceStubState.approovEnabled = true
+        Approov.serverAdjustedCurrentTimeMS = 0
+        _ = try signedGet("https://api.example.com/time")
+    }
+    assertTrue(levels(containing: "device clock", in: lines) == [3],
+               "The device clock fallback should log one warning per process (got \(lines))")
+}
+
+private func testTargetUriLeavesOutTheDefaultPort() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+
+    _ = try signedGet("https://api.example.com:443/a?b=c")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://api.example.com/a?b=c\n") == true,
+               "The default https port should be left out of @target-uri (got \(ApproovServiceStubState.lastInstallMessage ?? "nil"))")
+
+    _ = try signedGet("http://api.example.com:80/a")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": http://api.example.com/a\n") == true,
+               "The default http port should be left out of @target-uri")
+
+    _ = try signedGet("https://api.example.com:8443/a")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://api.example.com:8443/a\n") == true,
+               "A port that is not the default should stay in @target-uri")
+
+    _ = try signedGet("http://api.example.com:443/a")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": http://api.example.com:443/a\n") == true,
+               "Port 443 should stay in @target-uri for http")
+}
+
 @main
 struct ApproovMessageSigningTestsRunner {
     static func main() {
@@ -805,6 +897,9 @@ struct ApproovMessageSigningTestsRunner {
             testMutatorBridgeCopiesBackFullRequestState()
             testMutatorBridgePreservesHttpBodyStreams()
             testMutatorBridgePropagatesCustomFetchTokenErrors()
+            try testSignatureTimesUseTheServerAdjustedTime()
+            try testSignatureTimesFallBackToTheDeviceClockWithOneWarning()
+            try testTargetUriLeavesOutTheDefaultPort()
         } catch {
             fail("Unexpected Swift message-signing test error: \(error)")
         }

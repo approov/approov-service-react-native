@@ -38,6 +38,13 @@ public final class ApproovTokenFetchResult {
 }
 
 public enum Approov {
+    // the time getServerAdjustedCurrentTimeMS returns
+    public static var serverAdjustedCurrentTimeMS: Int64 = 0
+
+    public static func getServerAdjustedCurrentTimeMS() -> Int64 {
+        return serverAdjustedCurrentTimeMS
+    }
+
     public static func string(from status: ApproovTokenFetchStatus) -> String {
         switch status {
         case .success:

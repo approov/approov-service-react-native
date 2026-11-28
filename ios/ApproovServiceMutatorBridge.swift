@@ -10,10 +10,29 @@ import os.log
     /// Values match ApproovService.Log in JS: EXTREME 0, DEBUG 1, INFO 2, WARN 3, ERROR 4, NONE 5.
     @objc public static var logLevel: Int = 2
 
+    // receives each log line that passes the level gate, with its level, for tests only
+    static var logSinkForTesting: ((Int, String) -> Void)?
+
     /// Error-level logging for the Swift sources of this layer, gated by logLevel.
     static func logError(_ message: String, component: String = "MutatorBridge") {
-        guard logLevel <= 4 else { return }
-        os_log("%{public}@", log: .default, type: .error, "ApproovService ERROR: [\(component)] " + message)
+        log(4, .error, "ApproovService ERROR: ", message, component)
+    }
+
+    /// Warning-level logging for the Swift sources of this layer, gated by logLevel.
+    static func logWarning(_ message: String, component: String = "MutatorBridge") {
+        log(3, .error, "ApproovService WARN: ", message, component)
+    }
+
+    /// Debug-level logging for the Swift sources of this layer, gated by logLevel.
+    static func logDebug(_ message: String, component: String = "MutatorBridge") {
+        log(1, .debug, "ApproovService DEBUG: ", message, component)
+    }
+
+    // writes one log line when the level passes the logLevel gate
+    private static func log(_ level: Int, _ type: OSLogType, _ prefix: String, _ message: String, _ component: String) {
+        guard logLevel <= level else { return }
+        logSinkForTesting?(level, message)
+        os_log("%{public}@", log: .default, type: type, prefix + "[\(component)] " + message)
     }
     
     private let mutatorLock = NSLock()

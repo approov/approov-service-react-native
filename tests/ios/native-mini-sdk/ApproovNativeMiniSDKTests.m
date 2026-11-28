@@ -163,6 +163,8 @@ static void LoadProtectedDomainScenario(NSString *extraBody) {
   if (extraBody != nil && extraBody.length > 0) {
     body = [body stringByAppendingFormat:@",%@", extraBody];
   }
+  // the SDK reads the scenario on the first initialize of a process, so start as a new process
+  [MiniSDKAttesterProxyController resetSdkForTesting];
   [MiniSDKAttesterProxyController loadScenarioJSON:ScenarioJSON(UniqueCaseName(@"rn-ios"), body)];
 }
 
@@ -2255,9 +2257,9 @@ static void TestInitializeFailureRejectsAndKeepsLayerUninitialized(void) {
 // After a bridge reload the SDK is already initialized with the same config and
 // returns NO with no error. That resolves and marks the new layer initialized.
 static void TestInitializeTreatsFalseNilErrorAsAlreadyInitialized(void) {
-  EnsureSDKInitialized();
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
+  EnsureSDKInitialized();
 
   AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service initialize:kValidInitialConfig comment:nil resolver:resolve rejecter:reject];

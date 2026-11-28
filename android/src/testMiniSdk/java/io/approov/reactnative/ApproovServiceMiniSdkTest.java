@@ -159,6 +159,8 @@ public class ApproovServiceMiniSdkTest {
         service = new ApproovService(reactContext);
         resetServiceState();
         AttesterProxyController.reset();
+        // each test starts with the SDK as in a new process
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.loadTokenSigningConfigFile("../core-service-layers-testing/mini-sdk/attester-proxy/token-signing-config.json");
     }
 
@@ -1236,6 +1238,8 @@ public class ApproovServiceMiniSdkTest {
 
     private void initializeServiceWithScenario(String body) throws Exception {
         AttesterProxyController.reset();
+        // the SDK reads the scenario on the first initialize of a process
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.loadTokenSigningConfigFile("../core-service-layers-testing/mini-sdk/attester-proxy/token-signing-config.json");
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("rn"), body));
         service = new ApproovService(reactContext);

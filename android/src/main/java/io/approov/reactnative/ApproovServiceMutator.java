@@ -36,14 +36,56 @@ import java.util.regex.Matcher;
  */
 public interface ApproovServiceMutator {
     /**
-     * Default mutator that provides standard behavior with no changes.
+     * Decisions that abort a request on most token fetch failures, which are the interface defaults.
+     * SUCCESS adds the Approov token. UNKNOWN_URL and UNPROTECTED_URL forward the request with no Approov
+     * token. NO_APPROOV_SERVICE forwards the request with no Approov token, or with the status in the
+     * token header if setUseApproovStatusIfNoToken is set. Every other token fetch status throws an
+     * ApproovException subclass. Requests are not signed.
      */
-    public static final ApproovServiceMutator DEFAULT = new ApproovServiceMutator() {
+    public static final ApproovServiceMutator CLOSE_FAILURE = new ApproovServiceMutator() {
         @Override
         public String toString() {
-            return "ApproovServiceMutator.DEFAULT";
+            return "ApproovServiceMutator.CLOSE_FAILURE";
         }
     };
+
+    /**
+     * Decisions that never abort a request in the interceptor. Every token fetch status except
+     * UNKNOWN_URL and UNPROTECTED_URL proceeds, and a secure string is only substituted on SUCCESS.
+     * These are the decisions of the full proceed mask (PolicyMutator.ALL_BITS). Requests are not
+     * signed.
+     */
+    public static final ApproovServiceMutator ALWAYS_PROCEED = new ApproovServiceMutator() {
+        @Override
+        public String toString() {
+            return "ApproovServiceMutator.ALWAYS_PROCEED";
+        }
+
+        @Override
+        public boolean handleInterceptorFetchTokenResult(ApproovService service,
+                Approov.TokenFetchResult approovResults, String url) throws ApproovException {
+            return PolicyMutator.fetchTokenResultFor(PolicyMutator.ALL_BITS, approovResults);
+        }
+
+        @Override
+        public boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
+                Approov.TokenFetchResult approovResults, String header) throws ApproovException {
+            return PolicyMutator.substitutionResultFor(PolicyMutator.ALL_BITS, approovResults,
+                    "header substitution for " + header);
+        }
+
+        @Override
+        public boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
+                Approov.TokenFetchResult approovResults, String queryKey) throws ApproovException {
+            return PolicyMutator.substitutionResultFor(PolicyMutator.ALL_BITS, approovResults,
+                    "query parameter substitution for " + queryKey);
+        }
+    };
+
+    /**
+     * The mutator in force until the app installs its own, which is CLOSE_FAILURE.
+     */
+    public static final ApproovServiceMutator DEFAULT = CLOSE_FAILURE;
 
     /**
      * Decides how to handle the token fetch result from an

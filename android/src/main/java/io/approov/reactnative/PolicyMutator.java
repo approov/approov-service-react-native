@@ -50,7 +50,9 @@ import okhttp3.Request;
  *   <li>{@code UNPROTECTED_URL} -&gt; FORWARD</li>
  * </ul>
  * For every other (failure) status the mask decides: if the status's canonical
- * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed.
+ * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed. The full
+ * mask ({@link #ALL_BITS}) never BLOCKs: a status with no bit, or no status at
+ * all, also PROCEEDs under it.
  *
  * <p>The canonical bit assignment below is name-based and stable; it is mirrored
  * by the JavaScript layer, so the values MUST NOT change.
@@ -207,15 +209,19 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
      * <p>The baseline ({@code SUCCESS}, {@code UNKNOWN_URL},
      * {@code UNPROTECTED_URL}) is non-maskable. Every other status PROCEEDs only
      * when its canonical bit is set in {@code proceedMask}, otherwise it is
-     * BLOCKed. This fails closed for a {@code null} or unrecognised status.
+     * BLOCKed. A partial mask fails closed for a {@code null} or unrecognised
+     * status, while the full mask ({@link #ALL_BITS}) lets it PROCEED, so that
+     * the full mask never aborts a request.
      *
      * @param proceedMask bitmask of failure-status bits permitted to PROCEED
      * @param status      the token fetch status to evaluate
      * @return the resulting {@link Decision}
      */
     static Decision decideFor(int proceedMask, Approov.TokenFetchStatus status) {
+        // the full mask proceeds on every failure, including one it has no bit for
+        boolean proceedAlways = (proceedMask == ALL_BITS);
         if (status == null) {
-            return Decision.BLOCK;
+            return proceedAlways ? Decision.PROCEED : Decision.BLOCK;
         }
         switch (status) {
             case SUCCESS:
@@ -225,7 +231,7 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
                 return Decision.FORWARD;
             default:
                 int bit = bitFor(status);
-                if (bit != 0 && (proceedMask & bit) != 0) {
+                if (proceedAlways || ((bit != 0) && ((proceedMask & bit) != 0))) {
                     return Decision.PROCEED;
                 }
                 return Decision.BLOCK;
@@ -247,6 +253,19 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
     @SuppressWarnings("deprecation")
     public boolean handleInterceptorFetchTokenResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String url) throws ApproovException {
+        return fetchTokenResultFor(proceedMask, approovResults);
+    }
+
+    /**
+     * Applies the policy of a proceed mask to an interceptor token fetch result.
+     *
+     * @param proceedMask is the bitmask of failure-status bits permitted to PROCEED
+     * @param approovResults is the TokenFetchResult from Approov
+     * @return true if processing should continue, false if the request should be forwarded unmodified
+     * @throws ApproovFetchStatusException if the policy blocks the status
+     */
+    static boolean fetchTokenResultFor(int proceedMask, Approov.TokenFetchResult approovResults)
+            throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
         switch (decideFor(proceedMask, status)) {
             case PROCEED:
@@ -259,7 +278,16 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
         }
     }
 
-    private boolean handleInterceptorSubstitutionResult(Approov.TokenFetchResult approovResults, String context)
+    /**
+     * Applies the policy of a proceed mask to an interceptor header or query parameter substitution result.
+     *
+     * @param proceedMask is the bitmask of failure-status bits permitted to PROCEED
+     * @param approovResults is the TokenFetchResult from Approov
+     * @param context is the substitution, used in the exception message
+     * @return true if the substitution should be made, false if it should be skipped
+     * @throws ApproovFetchStatusException if the policy blocks the status
+     */
+    static boolean substitutionResultFor(int proceedMask, Approov.TokenFetchResult approovResults, String context)
             throws ApproovException {
         Approov.TokenFetchStatus status = approovResults.getStatus();
         switch (decideFor(proceedMask, status)) {
@@ -282,7 +310,7 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
     @SuppressWarnings("deprecation")
     public boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String header) throws ApproovException {
-        return handleInterceptorSubstitutionResult(approovResults, "header substitution for " + header);
+        return substitutionResultFor(proceedMask, approovResults, "header substitution for " + header);
     }
 
     /**
@@ -294,7 +322,7 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
     @SuppressWarnings("deprecation")
     public boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String queryKey) throws ApproovException {
-        return handleInterceptorSubstitutionResult(approovResults, "query parameter substitution for " + queryKey);
+        return substitutionResultFor(proceedMask, approovResults, "query parameter substitution for " + queryKey);
     }
 
     /**

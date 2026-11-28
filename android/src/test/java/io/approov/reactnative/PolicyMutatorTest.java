@@ -2,6 +2,7 @@ package io.approov.reactnative;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -132,23 +133,84 @@ public class PolicyMutatorTest {
     }
 
     @Test
-    public void decideForFullMaskFailsClosedForStatusWithoutBit() {
-        // A status with no proceed bit blocks even under a full mask (ALL_BITS): decideFor's
-        // default branch grants PROCEED only when bitFor(status) is set in the mask, so an
-        // unrecognised status routes to BLOCK. This is the fail-closed guarantee that keeps
-        // ALWAYS_PROCEED from proceeding on something the policy does not recognise, and it is
-        // what will block any status a later SDK adds without a bit: it takes the same default
-        // path. We assert it with a null status because a status not defined by the SDK this
-        // layer compiles against (3.5.3) cannot be named here. Matches okhttp/urlsession, whose
-        // default token-fetch handling blocks (default: throw / .ShouldFail) any status not
-        // explicitly allowed.
+    public void decideForFullMaskProceedsForStatusWithoutBit() {
+        // the full mask (ALL_BITS) never aborts a request, so a status with no proceed bit also
+        // proceeds; a null status stands in for a status this layer does not know
         int fullMask = NO_APPROOV_SERVICE | BAD_URL | MITM_DETECTED | NO_NETWORK | POOR_NETWORK
             | REJECTED | UNKNOWN_KEY | INTERNAL_ERROR | NO_NETWORK_PERMISSION
             | MISSING_LIB_DEPENDENCY | DISABLED;
 
-        assertEquals("a status with no proceed bit must BLOCK even with a full mask",
-            PolicyMutator.Decision.BLOCK,
-            PolicyMutator.decideFor(fullMask, null));
+        assertEquals(PolicyMutator.Decision.PROCEED, PolicyMutator.decideFor(fullMask, null));
+    }
+
+    @Test
+    public void decideForPartialMaskFailsClosedForStatusWithoutBit() {
+        // a partial mask grants PROCEED only to the statuses it names, so a status with no
+        // proceed bit blocks
+        int partialMask = PolicyMutator.ALL_BITS & ~DISABLED;
+
+        assertEquals(PolicyMutator.Decision.BLOCK, PolicyMutator.decideFor(partialMask, null));
+        assertEquals(PolicyMutator.Decision.BLOCK,
+            PolicyMutator.decideFor(partialMask, Approov.TokenFetchStatus.DISABLED));
+    }
+
+    // every status the SDK defines, and null for a status this layer does not know
+    private static Approov.TokenFetchStatus[] everyStatusAndNull() {
+        Approov.TokenFetchStatus[] defined = Approov.TokenFetchStatus.values();
+        Approov.TokenFetchStatus[] statuses = new Approov.TokenFetchStatus[defined.length + 1];
+        System.arraycopy(defined, 0, statuses, 0, defined.length);
+        return statuses;
+    }
+
+    // asserts that no interceptor decision of the mutator aborts a request, whatever the status
+    private void assertNeverAborts(ApproovServiceMutator mutator) throws Exception {
+        ApproovService service = mock(ApproovService.class);
+        for (Approov.TokenFetchStatus status : everyStatusAndNull()) {
+            Approov.TokenFetchResult result = mockResult(status);
+            boolean proceeds = mutator.handleInterceptorFetchTokenResult(
+                service, result, "https://api.example.com/resource");
+            boolean forwarded = (status == Approov.TokenFetchStatus.UNKNOWN_URL)
+                || (status == Approov.TokenFetchStatus.UNPROTECTED_URL);
+            assertEquals("token fetch proceeds for " + status, !forwarded, proceeds);
+            boolean substituted = (status == Approov.TokenFetchStatus.SUCCESS);
+            assertEquals("header substitution for " + status, substituted,
+                mutator.handleInterceptorHeaderSubstitutionResult(service, result, "Api-Key"));
+            assertEquals("query parameter substitution for " + status, substituted,
+                mutator.handleInterceptorQueryParamSubstitutionResult(service, result, "api_key"));
+        }
+    }
+
+    @Test
+    public void fullMaskNeverAbortsForAnyStatus() throws Exception {
+        assertNeverAborts(new PolicyMutator(PolicyMutator.ALL_BITS, false));
+    }
+
+    @Test
+    public void alwaysProceedNeverAbortsForAnyStatus() throws Exception {
+        assertNotNull(ApproovServiceMutator.ALWAYS_PROCEED);
+        assertEquals("ApproovServiceMutator.ALWAYS_PROCEED", ApproovServiceMutator.ALWAYS_PROCEED.toString());
+        assertNeverAborts(ApproovServiceMutator.ALWAYS_PROCEED);
+    }
+
+    @Test
+    public void alwaysProceedLeavesTheRequestUnsigned() throws Exception {
+        Request request = new Request.Builder().url("https://api.example.com/resource")
+            .header("Approov-Token", "token").build();
+        ApproovRequestMutations changes = new ApproovRequestMutations();
+        changes.setTokenHeaderKey("Approov-Token");
+
+        assertFalse(ApproovServiceMutator.ALWAYS_PROCEED instanceof ApproovDefaultMessageSigning);
+        assertSame(request, ApproovServiceMutator.ALWAYS_PROCEED.handleInterceptorProcessedRequest(
+            mock(ApproovService.class), request, changes));
+    }
+
+    @Test
+    public void closeFailureIsTheDefault() throws Exception {
+        assertSame(ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.DEFAULT);
+        assertThrows(ApproovNetworkException.class,
+            () -> ApproovServiceMutator.CLOSE_FAILURE.handleInterceptorFetchTokenResult(
+                mock(ApproovService.class), mockResult(Approov.TokenFetchStatus.NO_NETWORK),
+                "https://api.example.com/resource"));
     }
 
     // --- pure static helper: bitFor ---

@@ -1840,6 +1840,66 @@ public class ApproovService extends ReactContextBaseJavaModule {
         }
     }
 
+    // set once the use of the device clock for a signature time has been reported
+    private static final AtomicBoolean signatureClockFallbackReported = new AtomicBoolean(false);
+
+    // clears the once per process flag of the device clock report
+    static void resetSignatureClockFallbackForTesting() {
+        signatureClockFallbackReported.set(false);
+    }
+
+    /**
+     * Gets the time for the created and expires message signature parameters. This is the server adjusted
+     * time from the Approov SDK, so that it agrees with the clock of your backend API, when Approov is
+     * enabled and the SDK provides it. Otherwise it is the device clock.
+     *
+     * @return the signature time in milliseconds since the epoch
+     */
+    static long signatureTimeMillis() {
+        long serverTime = 0;
+        if (isInitialized && (initialConfig != null) && !initialConfig.isEmpty()) {
+            try {
+                serverTime = Approov.getServerAdjustedCurrentTimeMS();
+            } catch (RuntimeException | LinkageError e) {
+                // the device clock is used below
+                serverTime = 0;
+            }
+        }
+        if (serverTime > 0)
+            return serverTime;
+        if (signatureClockFallbackReported.compareAndSet(false, true))
+            log(LOG_WARN, TAG, "Message signing: server adjusted time is not available. The device clock is used.");
+        return System.currentTimeMillis();
+    }
+
+    /**
+     * Gets the current time adjusted to the clock of the Approov servers. Use it to set times that your
+     * backend API checks, as the device clock can be wrong.
+     *
+     * @param promise to be fulfilled with the time in milliseconds since the epoch, or rejected if
+     *                Approov is not initialized or not enabled
+     */
+    @ReactMethod
+    public void getServerAdjustedCurrentTimeMS(Promise promise) {
+        if (!isInitialized()) {
+            promise.reject("getServerAdjustedCurrentTimeMS", "Approov is not initialized", getErrorUserInfo(false));
+            return;
+        }
+        if (!isApproovEnabled()) {
+            promise.reject("getServerAdjustedCurrentTimeMS", "Approov is disabled", getErrorUserInfo(false));
+            return;
+        }
+        try {
+            long time = Approov.getServerAdjustedCurrentTimeMS();
+            if (time <= 0)
+                time = System.currentTimeMillis();
+            promise.resolve((double) time);
+        } catch (IllegalStateException e) {
+            promise.reject("getServerAdjustedCurrentTimeMS", "IllegalState: " + e.getMessage(),
+                    getErrorUserInfo(false));
+        }
+    }
+
     /**
      * Callback handler for prefetching. We simply log as we don't need the token
      * itself, as it will be returned as a cached value on a subsequent token fetch.

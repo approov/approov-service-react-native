@@ -538,9 +538,9 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         /**
          * Sets whether the "created" field should be added to the signature parameters.
-         * The created field holds the device's timestamp indicating when the request
-         * was
-         * created.
+         * The created field holds the time the request was signed, which is the
+         * server adjusted time from the Approov SDK when it is available and
+         * otherwise the device clock.
          *
          * @param addCreated Whether to add the "created" field.
          * @return The current instance for method chaining.
@@ -688,7 +688,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                 requestParameters.setAlg(ALG_ES256);
             }
             if (addCreated || expiresLifetime > 0) {
-                long currentTime = System.currentTimeMillis() / 1000;
+                long currentTime = ApproovService.signatureTimeMillis() / 1000;
                 if (addCreated) {
                     requestParameters.setCreated(currentTime);
                 }

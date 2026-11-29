@@ -2845,6 +2845,66 @@ static void TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(vo
   ApproovMutatorBridgeReset();
 }
 
+// Sets up a service with a substitution header and query parameter whose placeholders name defined
+// secure strings, so a test can see whether they are substituted.
+static ApproovService *SecureStringPlaceholderService(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"header-key\":\"header-secret\",\"query-key\":\"query-secret\"}");
+  InitializeService(service, nil);
+  [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
+  [service addSubstitutionQueryParam:@"api_key"];
+  return service;
+}
+
+// Intercepts a request carrying the header and query parameter placeholders.
+static ApproovInterceptorResult *InterceptPlaceholderRequest(ApproovService *service, NSString *url) {
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+  [request setValue:@"header-key" forHTTPHeaderField:@"Api-Key"];
+  return [service interceptRequest:request];
+}
+
+// Secure strings are substituted only on a protected channel, which needs https. An http request keeps
+// every placeholder as the app wrote it, even when its token fetch succeeds.
+static void TestSecureStringsNotSubstitutedOnHTTP(void) {
+  ApproovService *service = SecureStringPlaceholderService();
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"SUCCESS\"}}"];
+
+  NSString *url = [NSString stringWithFormat:@"http://%@/?api_key=query-key", TargetHost()];
+  ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, url);
+
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, @"An http request should proceed");
+  AssertEqualObjects(@"header-key", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                     @"An http request must keep the header placeholder");
+  AssertEqualObjects(url, result.request.URL.absoluteString,
+                     @"An http request must keep the query parameter placeholder");
+}
+
+// A BAD_URL token fetch is not a protected channel, so the placeholders stay also under the mutators that
+// let it proceed: ALWAYS_PROCEED (every bit) and the BAD_URL bit alone.
+static void TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(void) {
+  const double masks[] = {2047.0, 2.0};
+  for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+    ApproovService *service = SecureStringPlaceholderService();
+    double mask = masks[i];
+    AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+      [service setServiceMutatorType:mask sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+    });
+    [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"BAD_URL\"}}"];
+
+    NSString *url = [NSString stringWithFormat:@"%@?api_key=query-key", TargetURL()];
+    ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, url);
+
+    NSString *context = [NSString stringWithFormat:@"mask %g", mask];
+    AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                        [context stringByAppendingString:@": BAD_URL should proceed"]);
+    AssertEqualObjects(@"header-key", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                       [context stringByAppendingString:@": BAD_URL must keep the header placeholder"]);
+    AssertEqualObjects(url, result.request.URL.absoluteString,
+                       [context stringByAppendingString:@": BAD_URL must keep the query parameter placeholder"]);
+    ApproovMutatorBridgeReset();
+  }
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -2955,6 +3015,8 @@ int main(void) {
       ^{ TestReactFetchStylePoorNetworkReturnsSyntheticResponseWithoutRecursion(); },
       ^{ TestNSURLSessionExposesStatusHeaderWhenTokenMissingAndAllowed(); },
       ^{ TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(); },
+      ^{ TestSecureStringsNotSubstitutedOnHTTP(); },
+      ^{ TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(); },
 
     ];
 

@@ -1415,6 +1415,49 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
 }
 
 /**
+ * Logs by name each substitution header and query parameter that a request
+ * carries and that keeps the value the app wrote, because the request may not
+ * receive secure strings. A value is never logged.
+ *
+ * @param request is the request as the app made it
+ * @param reason is why the request receives no secure strings
+ * @param warn is YES to log a warning, for a configuration problem, NO to log at
+ * debug level
+ */
+- (void)logPlaceholdersLeftIn:(NSURLRequest *)request
+                       reason:(NSString *)reason
+                         warn:(BOOL)warn {
+  NSArray<NSString *> *headers;
+  NSArray<NSString *> *queryKeys;
+  @synchronized(configLock) {
+    headers = [substitutionHeaders allKeys];
+    queryKeys = [substitutionQueryParams allObjects];
+  }
+  for (NSString *header in headers) {
+    if ([request valueForHTTPHeaderField:header] == nil)
+      continue;
+    if (warn)
+      ApproovLogW(@"secure string not substituted in header %@: %@, placeholder left", header, reason);
+    else
+      ApproovLogD(@"secure string not substituted in header %@: %@, placeholder left", header, reason);
+  }
+  NSString *url = request.URL.absoluteString ?: @"";
+  for (NSString *key in queryKeys) {
+    NSString *pattern = [NSString stringWithFormat:@"[\\?&]%@=([^&;]+)", key];
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern
+                                                                           options:0
+                                                                             error:nil];
+    if ((regex == nil) ||
+        ([regex firstMatchInString:url options:0 range:NSMakeRange(0, url.length)] == nil))
+      continue;
+    if (warn)
+      ApproovLogW(@"secure string not substituted in query parameter %@: %@, placeholder left", key, reason);
+    else
+      ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key, reason);
+  }
+}
+
+/**
  * Adds Approov to the given request. This involves fetching an Approov token
  * for the domain being accessed and adding an Approov token to the outgoing
  * header. This may also update the token if token binding is being used. Header
@@ -1700,11 +1743,17 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
     }
   }
 
-  // we just return early with anything other than a success
-  // - this is to ensure we don't make further Approov fetches if there has been
-  // a problem and also that we don't do header or query parameter substitutions
-  // in domains not known to Approov (which therefore might not be pinned)
-  if (status != ApproovTokenFetchStatusSuccess) {
+  // secure strings are substituted only on a protected channel: a token fetch that
+  // succeeded for an https URL. Any other request keeps every placeholder as the app
+  // wrote it, and no further fetch is made for it.
+  BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+  if ((status != ApproovTokenFetchStatusSuccess) || !isHTTPS) {
+    NSString *reason = isHTTPS
+        ? [NSString stringWithFormat:@"token fetch status %@", [Approov stringFromApproovTokenFetchStatus:status]]
+        : @"request is not https";
+    [self logPlaceholdersLeftIn:request
+                         reason:reason
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed

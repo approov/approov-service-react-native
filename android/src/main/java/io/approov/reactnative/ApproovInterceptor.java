@@ -33,6 +33,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
+import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -211,10 +212,17 @@ public class ApproovInterceptor implements Interceptor {
             }
         }
 
+        // secure strings are only substituted on a token-protected (SUCCESS) or secrets-only
+        // (UNPROTECTED_URL) API over TLS, whatever the mutator decides
+        String undelivered = undeliveredReason(request.url(), approovResults.getStatus());
+        boolean undeliveredWarns = isConfigurationReason(request.url(), approovResults.getStatus());
+
         // check if the request should proceed based on the token fetch result
         try {
-            if (!mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url))
+            if (!mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url)) {
+                logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
                 return request;
+            }
         } catch (ApproovException e) {
             throw new IOException(e);
         }
@@ -263,6 +271,12 @@ public class ApproovInterceptor implements Interceptor {
             String prefix = entry.getValue();
             String value = request.header(header);
             if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length())) {
+                // the placeholder is left if the request may not receive secure strings
+                if (undelivered != null) {
+                    logPlaceholderLeft(undeliveredWarns, "secure string not substituted in header " + header
+                            + ": " + undelivered + ", placeholder left");
+                    continue;
+                }
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting header: " + header + ", " + approovResults.getStatus().toString());
 
@@ -291,6 +305,13 @@ public class ApproovInterceptor implements Interceptor {
             Pattern pattern = entry.getValue();
             Matcher matcher = pattern.matcher(currentURL);
             if (matcher.find()) {
+                // the placeholder is left if the request may not receive secure strings
+                if (undelivered != null) {
+                    logPlaceholderLeft(undeliveredWarns, "secure string not substituted in query parameter "
+                            + queryKey + ": " + undelivered + ", placeholder left");
+                    continue;
+                }
+
                 // we have found an occurrence of the query parameter to be replaced so we look
                 // up the existing
                 // value as a key for a secure string
@@ -336,5 +357,68 @@ public class ApproovInterceptor implements Interceptor {
         }
 
         return request;
+    }
+
+    /**
+     * Determines why a request whose token fetch returned the given status receives no secure
+     * strings, since they are only sent to a token-protected (SUCCESS) or secrets-only
+     * (UNPROTECTED_URL) API over TLS.
+     *
+     * @param url the request URL
+     * @param status the token fetch status
+     * @return the reason, or null if secure strings may be substituted
+     */
+    static String undeliveredReason(HttpUrl url, Approov.TokenFetchStatus status) {
+        if (!url.isHttps())
+            return "request is not https";
+        if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNPROTECTED_URL))
+            return null;
+        return "token fetch status " + status;
+    }
+
+    /**
+     * Determines if a placeholder left for a request is due to a configuration problem that is
+     * worth a warning, as the request is not https or the SDK reports its URL as BAD_URL. Any
+     * other placeholder left is logged at debug level only.
+     *
+     * @param url the request URL
+     * @param status the token fetch status
+     * @return true if the reason is a configuration problem, false otherwise
+     */
+    static boolean isConfigurationReason(HttpUrl url, Approov.TokenFetchStatus status) {
+        return !url.isHttps() || (status == Approov.TokenFetchStatus.BAD_URL);
+    }
+
+    // logs a placeholder left in place, as a warning or at debug level; a value is never logged
+    private static void logPlaceholderLeft(boolean warn, String message) {
+        ApproovService.log(warn ? ApproovService.LOG_WARN : ApproovService.LOG_DEBUG, TAG, message);
+    }
+
+    /**
+     * Logs by name each substitution header and query parameter a request carries that is left
+     * unchanged because the request may not receive secure strings. A value is never logged.
+     *
+     * @param approovService the service holding the substitution configuration
+     * @param request the request carrying any placeholders
+     * @param reason why no secure string is delivered, or null if they are
+     * @param warn true if the reason is a configuration problem
+     */
+    private static void logUndeliveredPlaceholders(ApproovService approovService, Request request, String reason,
+            boolean warn) {
+        if (reason == null)
+            return;
+        for (Map.Entry<String, String> entry : approovService.getSubstitutionHeaders().entrySet()) {
+            String value = request.header(entry.getKey());
+            String prefix = entry.getValue();
+            if ((value != null) && value.startsWith(prefix) && (value.length() > prefix.length()))
+                logPlaceholderLeft(warn, "secure string not substituted in header " + entry.getKey() + ": "
+                        + reason + ", placeholder left");
+        }
+        String url = request.url().toString();
+        for (Map.Entry<String, Pattern> entry : approovService.getSubstitutionQueryParams().entrySet()) {
+            if (entry.getValue().matcher(url).find())
+                logPlaceholderLeft(warn, "secure string not substituted in query parameter " + entry.getKey()
+                        + ": " + reason + ", placeholder left");
+        }
     }
 }

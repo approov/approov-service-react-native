@@ -17,6 +17,59 @@ static BOOL gLastPolicyMutatorSign = NO;
 static NSString *gLastPolicyMutatorSignatureMode = nil;
 static BOOL gIsDefaultMutator = YES;
 
+// Mirrors PolicyMutator.bitFor in ios/ApproovURLSession/PolicyMutator.swift.
+static int32_t PolicyMutatorBitFor(ApproovTokenFetchStatus status) {
+  switch (status) {
+  case ApproovTokenFetchStatusNoApproovService: return 1 << 0;
+  case ApproovTokenFetchStatusBadURL: return 1 << 1;
+  case ApproovTokenFetchStatusMITMDetected: return 1 << 2;
+  case ApproovTokenFetchStatusNoNetwork: return 1 << 3;
+  case ApproovTokenFetchStatusPoorNetwork: return 1 << 4;
+  case ApproovTokenFetchStatusRejected: return 1 << 5;
+  case ApproovTokenFetchStatusUnknownKey: return 1 << 6;
+  case ApproovTokenFetchStatusInternalError: return 1 << 7;
+  case ApproovTokenFetchStatusDisabled: return 1 << 10;
+  default: return 0;
+  }
+}
+
+// The PolicyMutator decisions, mirroring PolicyMutator.decideFor.
+typedef NS_ENUM(NSInteger, PolicyMutatorDecision) {
+  PolicyMutatorDecisionProceed,
+  PolicyMutatorDecisionForward,
+  PolicyMutatorDecisionBlock,
+};
+
+static PolicyMutatorDecision PolicyMutatorDecide(int32_t mask, ApproovTokenFetchStatus status) {
+  switch (status) {
+  case ApproovTokenFetchStatusSuccess:
+    return PolicyMutatorDecisionProceed;
+  case ApproovTokenFetchStatusUnknownURL:
+  case ApproovTokenFetchStatusUnprotectedURL:
+    return PolicyMutatorDecisionForward;
+  default: {
+    // the full mask never aborts a request, also for a status with no bit
+    if (mask == (1 << 11) - 1)
+      return PolicyMutatorDecisionProceed;
+    int32_t bit = PolicyMutatorBitFor(status);
+    if ((bit != 0) && ((mask & bit) != 0))
+      return PolicyMutatorDecisionProceed;
+    return PolicyMutatorDecisionBlock;
+  }
+  }
+}
+
+// the error a blocking PolicyMutator decision gives, a permanent error
+static NSError *PolicyMutatorBlockError(NSString *context, ApproovTokenFetchStatus status) {
+  return [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                             code:1
+                         userInfo:@{
+                           NSLocalizedDescriptionKey : [NSString stringWithFormat:@"PolicyMutator blocked%@: %@",
+                               context, [Approov stringFromApproovTokenFetchStatus:status]],
+                           @"type" : @"general"
+                         }];
+}
+
 @implementation ApproovServiceMutatorBridge
 
 static NSInteger sStubLogLevel = 2;
@@ -63,6 +116,18 @@ static NSInteger sStubLogLevel = 2;
   }
 
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
+  if (!gIsDefaultMutator) {
+    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
+    case PolicyMutatorDecisionProceed:
+      return YES;
+    case PolicyMutatorDecisionForward:
+      return NO;
+    case PolicyMutatorDecisionBlock:
+      if (errorPointer != NULL)
+        *errorPointer = PolicyMutatorBlockError(@"", fetchResult.status);
+      return NO;
+    }
+  }
   switch (fetchResult.status) {
   case ApproovTokenFetchStatusSuccess:
     return YES;
@@ -101,6 +166,18 @@ static NSInteger sStubLogLevel = 2;
   }
 
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
+  if (!gIsDefaultMutator) {
+    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
+    case PolicyMutatorDecisionProceed:
+      return fetchResult.status == ApproovTokenFetchStatusSuccess;
+    case PolicyMutatorDecisionForward:
+      return NO;
+    case PolicyMutatorDecisionBlock:
+      if (errorPointer != NULL)
+        *errorPointer = PolicyMutatorBlockError(@" header substitution", fetchResult.status);
+      return NO;
+    }
+  }
   switch (fetchResult.status) {
   case ApproovTokenFetchStatusSuccess:
     return YES;
@@ -137,6 +214,18 @@ static NSInteger sStubLogLevel = 2;
   }
 
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
+  if (!gIsDefaultMutator) {
+    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
+    case PolicyMutatorDecisionProceed:
+      return fetchResult.status == ApproovTokenFetchStatusSuccess;
+    case PolicyMutatorDecisionForward:
+      return NO;
+    case PolicyMutatorDecisionBlock:
+      if (errorPointer != NULL)
+        *errorPointer = PolicyMutatorBlockError(@" query parameter substitution", fetchResult.status);
+      return NO;
+    }
+  }
   switch (fetchResult.status) {
   case ApproovTokenFetchStatusSuccess:
     return YES;
@@ -166,8 +255,9 @@ static NSInteger sStubLogLevel = 2;
 }
 
 // Recording stubs matching the Swift bridge helpers added for setServiceMutatorType.
-// The real mutator behaviour is covered by the Swift suite; what the ObjC suites need
-// to observe is whether ApproovService.m *calls* these helpers — in particular that a
+// An installed policy also makes the PolicyMutator decisions above, so the ObjC suites
+// exercise the same decision table as the Swift suite. The ObjC suites also need
+// to observe whether ApproovService.m *calls* these helpers — in particular that a
 // config-change re-initialization triggers the mutator reset. Swallowing the calls
 // silently would leave that integration point untested.
 - (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign useAccountSigning:(BOOL)useAccountSigning {

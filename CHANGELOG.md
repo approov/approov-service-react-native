@@ -11,6 +11,7 @@
 - **Changed: missing signature logs**: the service layer logs a missing install or account signature as a warning once per process. It logs a request sent unsigned as an error once per process, and later occurrences at debug level.
 - **Fixed: signed target URI (iOS)**: the signed `@target-uri` leaves out an explicit default port (`:443` for `https`, `:80` for `http`), as on Android.
 - **Fixed: malformed install signature (iOS)**: the service layer sends the request without that signature, and the app continues.
+- **Changed: secure strings only on a protected channel**: the package substitutes secure strings only in an `https` request whose token fetch returns `SUCCESS` or `UNPROTECTED_URL`. In all other requests, the placeholders stay as the app wrote them. This applies to all mutators, also `ALWAYS_PROCEED` and `PROCEED_DEV_CLEARTEXT`.
 
 ## [3.5.18] - 2026-10-05
 

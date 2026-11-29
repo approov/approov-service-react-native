@@ -507,7 +507,7 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void policyMutatorSkipsMaskedNoApproovServiceHeaderSubstitution() throws Exception {
+    public void policyMutatorLeavesPlaceholdersOnMaskedNoApproovService() throws Exception {
         Request request = new Request.Builder()
             .url(API)
             .header("Api-Key", "header-secret")
@@ -516,21 +516,37 @@ public class ApproovInterceptorTest {
         service.setUseApproovStatusIfNoToken(true);
         service.addSubstitutionHeader("Api-Key", "");
         ApproovService.setServiceMutator(new PolicyMutator(PolicyMutator.BIT_NO_APPROOV_SERVICE, false));
-        // the mini-SDK holds one directive at a time, so the token fetch queues the secure string's
-        sdk.when(() -> Approov.fetchApproovTokenAndWait(API)).thenAnswer(invocation -> {
-            Object result = invocation.callRealMethod();
-            nextAttestation("fetchSecureString", "\"status\": \"NO_APPROOV_SERVICE\"");
-            return result;
-        });
         sdk.clearInvocations();
         nextAttestation("fetchApproovToken", "\"status\": \"NO_APPROOV_SERVICE\"");
 
         Response response = interceptor.intercept(chain);
 
+        // secure strings are only substituted on SUCCESS or UNPROTECTED_URL, so none is fetched
         assertEquals("header-secret", response.request().header("Api-Key"));
         assertEquals("Bearer NO_APPROOV_SERVICE", response.request().header("Approov-Token"));
-        sdk.verify(() -> Approov.fetchSecureStringAndWait("header-secret", null));
+        sdk.verify(() -> Approov.fetchSecureStringAndWait(any(), any()), never());
         verify(chain).proceed(any());
+    }
+
+    @Test
+    public void cleartextRequestLeavesPlaceholdersUnderAlwaysProceed() throws Exception {
+        String url = "http://api.example.com/data?secret=query-secret";
+        Request request = new Request.Builder()
+            .url(url)
+            .header("Api-Key", "Bearer header-secret")
+            .build();
+        when(chain.request()).thenReturn(request);
+        service.addSubstitutionHeader("Api-Key", "Bearer ");
+        service.addSubstitutionQueryParam("secret");
+        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        sdk.clearInvocations();
+
+        Response response = interceptor.intercept(chain);
+
+        // the mini-SDK answers BAD_URL for a cleartext URL
+        assertEquals("Bearer header-secret", response.request().header("Api-Key"));
+        assertEquals(url, response.request().url().toString());
+        sdk.verify(() -> Approov.fetchSecureStringAndWait(any(), any()), never());
     }
 
     @Test

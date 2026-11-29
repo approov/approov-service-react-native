@@ -2986,6 +2986,51 @@ static void TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(void)
   }
 }
 
+// A BAD_URL token fetch or a request that is not https is not a protected channel, so a request the mutator
+// lets proceed (ALWAYS_PROCEED or the BAD_URL bit alone) goes out exactly as the app wrote it: no token
+// header, also with setUseApproovStatusIfNoToken on, no trace header, also when the SDK gives a trace ID,
+// and no secure string. With no token header the signer has nothing to sign, also with signing installed.
+static void TestBadURLOrHTTPRequestThatProceedsGoesOutAsWritten(void) {
+  NSArray<NSString *> *urls = @[
+    [NSString stringWithFormat:@"http://%@/?api_key=query-key", TargetHost()],
+    [NSString stringWithFormat:@"%@?api_key=query-key", TargetURL()]
+  ];
+  const double masks[] = {2047.0, 2.0};
+  for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+    for (NSNumber *useStatus in @[ @NO, @YES ]) {
+      for (NSString *url in urls) {
+        ApproovService *service = SecureStringPlaceholderService();
+        double mask = masks[i];
+        AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+          [service setServiceMutatorType:mask sign:YES signatureMode:@"install" resolver:resolve rejecter:reject];
+        });
+        useApproovStatusIfNoToken = useStatus.boolValue;
+        [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"BAD_URL\",\"token\":\"\",\"traceID\":\"trace-1\"}}"];
+
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+        [request setValue:@"header-key" forHTTPHeaderField:@"Api-Key"];
+        [request setValue:@"mine" forHTTPHeaderField:@"X-App"];
+        NSDictionary<NSString *, NSString *> *appHeaders = [request.allHTTPHeaderFields copy];
+        ApproovInterceptorResult *result = [service interceptRequest:request];
+
+        NSString *context = [NSString stringWithFormat:@"mask %g, option %@, %@", mask,
+                                                       useStatus.boolValue ? @"on" : @"off", url];
+        AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                            [context stringByAppendingString:@": the request should proceed"]);
+        AssertEqualObjects(url, result.request.URL.absoluteString,
+                           [context stringByAppendingString:@": the URL must be as the app wrote it"]);
+        AssertEqualObjects(appHeaders, result.request.allHTTPHeaderFields,
+                           [context stringByAppendingString:@": the headers must be as the app wrote them"]);
+        AssertNil([result.request valueForHTTPHeaderField:@"Approov-Token"],
+                  [context stringByAppendingString:@": the request must not get a token header"]);
+        AssertNil([result.request valueForHTTPHeaderField:@"Approov-TraceID"],
+                  [context stringByAppendingString:@": the request must not get a trace header"]);
+        ApproovMutatorBridgeReset();
+      }
+    }
+  }
+}
+
 // A token fetch failure for a host that is not an Approov API domain sends the request untouched, as for
 // UNKNOWN_URL, whatever the standard decisions would do for an Approov API domain: an offline first launch
 // must not break the requests of an app to its other hosts.
@@ -3149,10 +3194,11 @@ static void TestCustomMutatorMayAbortSecureStringSubstitution(void) {
 
 // On a token fetch failure that proceeds, the token header holds the prefix and an empty token with
 // setUseApproovStatusIfNoToken off, or the prefix and the status name with it on, and the trace header is
-// sent whenever the SDK gives a trace ID, even an empty one.
+// sent whenever the SDK gives a trace ID, even an empty one. BAD_URL is not here: a request with that status
+// proceeds with no Approov header (TestBadURLOrHTTPRequestThatProceedsGoesOutAsWritten).
 static void TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(void) {
   NSArray<NSString *> *statuses = @[ @"NO_NETWORK", @"POOR_NETWORK", @"MITM_DETECTED", @"NO_APPROOV_SERVICE",
-                                     @"BAD_URL", @"NOT_INITIALIZED", @"INTERNAL_ERROR" ];
+                                     @"NOT_INITIALIZED", @"INTERNAL_ERROR" ];
   for (NSNumber *useStatus in @[ @NO, @YES ]) {
     for (NSString *status in statuses) {
       ApproovService *service = FreshService();
@@ -3163,7 +3209,7 @@ static void TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(void) {
       });
       [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
       useApproovStatusIfNoToken = useStatus.boolValue;
-      NSString *traceID = [status isEqualToString:@"BAD_URL"] ? @"" : @"trace-1";
+      NSString *traceID = [status isEqualToString:@"NOT_INITIALIZED"] ? @"" : @"trace-1";
       [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:
           [NSString stringWithFormat:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"%@\",\"token\":\"\",\"traceID\":\"%@\"}}",
                                      status, traceID]];
@@ -3432,6 +3478,7 @@ int main(void) {
       ^{ TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(); },
       ^{ TestSecureStringsNotSubstitutedOnHTTP(); },
       ^{ TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(); },
+      ^{ TestBadURLOrHTTPRequestThatProceedsGoesOutAsWritten(); },
       ^{ TestFailureOnHostNotAddedSendsRequestUntouched(); },
       ^{ TestAppMutatorMayAbortHostNotAdded(); },
       ^{ TestSecretsOnlyAPIGetsSecureStringsWithoutTokenOrTrace(); },

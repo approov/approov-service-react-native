@@ -1748,9 +1748,27 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
               withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
   }
 
-  // the token and trace headers are added on any request the mutator lets proceed
-  // with them, except a secrets-only one (UNPROTECTED_URL). After a failure status
-  // the token header holds an empty token, or the status name if
+  // a BAD_URL request or a request that is not https is not a protected channel, so
+  // the mutator may let it proceed, but it is sent exactly as the app wrote it: no
+  // token header, no trace header and no secure strings. With no token header there
+  // is also nothing for the signer to sign
+  if ((status == ApproovTokenFetchStatusBadURL) || !isHTTPS) {
+    ApproovLogD(@"token fetch for %@: %@, %@, proceeding with no Approov header", host,
+                ApproovStatusName(status), isHTTPS ? @"bad URL" : @"request is not https");
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHTTPS ? [NSString stringWithFormat:@"token fetch status %@",
+                                                                      ApproovStatusName(status)]
+                                         : @"request is not https")
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+  }
+
+  // the token and trace headers are added on any https request the mutator lets
+  // proceed with them, except a secrets-only one (UNPROTECTED_URL). After a failure
+  // status the token header holds an empty token, or the status name if
   // useApproovStatusIfNoToken is set, and the trace header is sent whenever the SDK
   // provides a trace ID, even an empty one, as evidence that Approov processing
   // occurred
@@ -1782,7 +1800,8 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   // secure strings are substituted only on a protected channel: an https request to
   // a token-protected API (SUCCESS) or a secrets-only API (UNPROTECTED_URL, a domain
   // added with no Approov token). Any other request keeps every placeholder as the
-  // app wrote it, and no further fetch is made for it.
+  // app wrote it, and no further fetch is made for it; a request that is not https
+  // has already been sent on above, so the https check here is only a safeguard.
   if (((status != ApproovTokenFetchStatusSuccess) &&
        (status != ApproovTokenFetchStatusUnprotectedURL)) || !isHTTPS) {
     NSString *reason = isHTTPS

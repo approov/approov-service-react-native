@@ -272,13 +272,24 @@ public class ApproovInterceptor implements Interceptor {
             return request;
         }
 
+        // a request that is not https, or whose token fetch status is BAD_URL, goes out exactly as the
+        // app wrote it, with no token header, trace header, secure string or signature. A failure
+        // status on an https request keeps its token header below.
+        boolean https = request.isHttps();
+        if ((tokenStatus == Approov.TokenFetchStatus.BAD_URL) || !https) {
+            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
+                    + ", " + (https ? "bad URL" : "request is not https") + ", proceeding with no Approov header");
+            logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
+            return request;
+        }
+
         // capture pre-mutation header state for diagnostics
         String tokenHeaderKey = approovService.getTokenHeader();
         String tokenBefore = request.header(tokenHeaderKey);
 
-        // add the token and trace headers on any request the mutator lets proceed with them, where
-        // after a failed fetch the token header holds an empty token or the status, and none on a
-        // secrets-only request or a SUCCESS the mutator declined
+        // add the token and trace headers on any https request the mutator lets proceed with them,
+        // where after a failed fetch the token header holds an empty token or the status, and none on
+        // a secrets-only request or a SUCCESS the mutator declined
         String addedTokenHeader = null;
         String addedTraceIDHeader = null;
         String traceIDHeader = approovService.getTraceIDHeader();

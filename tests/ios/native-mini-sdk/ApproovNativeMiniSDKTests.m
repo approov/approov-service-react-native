@@ -3271,6 +3271,42 @@ static void TestOneMutatorDecidesTheWholeRequest(void) {
   ApproovMutatorBridgeReset();
 }
 
+// getLastARC gives the ARC of the most recent fetch the layer made, by a direct method or for a request,
+// without a fetch of its own: empty after initialization, and empty again after a fetch with no ARC.
+static void TestGetLastARCReportsTheMostRecentFetch(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(nil);
+  InitializeService(service, nil);
+
+  NSDictionary *initial = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getLastARC:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"", initial[@"value"], @"getLastARC should be empty before any fetch");
+
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchCustomJWT\",\"response\":{\"status\":\"REJECTED\",\"arc\":\"ARCJWT\",\"rejectionReasons\":\"policy\"}}"];
+  AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service fetchCustomJWT:@"{\"role\":\"tester\"}" resolver:resolve rejecter:reject];
+  });
+  NSDictionary *afterJWT = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getLastARC:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"ARCJWT", afterJWT[@"value"], @"getLastARC should give the ARC of the custom JWT fetch");
+
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\",\"arc\":\"ARCTOKEN\"}}"];
+  [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+  NSDictionary *afterRequest = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getLastARC:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"ARCTOKEN", afterRequest[@"value"], @"getLastARC should give the ARC of the request's token fetch");
+
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\",\"arc\":\"\"}}"];
+  [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+  NSDictionary *cleared = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service getLastARC:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@"", cleared[@"value"], @"A fetch with no ARC should clear the last ARC");
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3394,6 +3430,7 @@ int main(void) {
       ^{ TestDefaultTokenDecisionsOnFailure(); },
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },
       ^{ TestOneMutatorDecidesTheWholeRequest(); },
+      ^{ TestGetLastARCReportsTheMostRecentFetch(); },
 
     ];
 

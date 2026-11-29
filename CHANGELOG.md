@@ -18,6 +18,7 @@
 - **Changed: token header on a token fetch failure**: if a request continues after a failed token fetch, the token header holds only the prefix. With `setUseApproovStatusIfNoToken(true)`, it holds the SDK status name, for example `MITM_DETECTED`, on Android and iOS. The trace ID header is added when the SDK gives a trace ID. The default mutator lets `NO_APPROOV_SERVICE` continue. It lets `NO_NETWORK`, `POOR_NETWORK` and `MITM_DETECTED` continue only with `setUseApproovStatusIfNoToken(true)`.
 - **Fixed: trailing dot in a host name (iOS)**: the package looks up pins with the host name in lowercase and with no trailing dot. Thus `api.example.com.` uses the pins of `api.example.com`. If an added domain has no pins, the package logs a warning one time for each host.
 - **Fixed: one mutator for each request**: all decisions for a request use the service mutator that was set when the package received the request. If the app sets a different mutator during the request, the new mutator applies from the next request. On iOS, the pinning decision is made for each TLS connection with the current mutator.
+- **Changed: `getLastARC()`**: returns the ARC of the last token, secure string or custom JWT fetch that the package made. It does not fetch. It returns an empty string if there was no fetch since initialization or the last fetch had no ARC.
 
 ## [3.5.18] - 2026-10-05
 

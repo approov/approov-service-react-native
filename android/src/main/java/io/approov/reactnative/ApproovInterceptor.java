@@ -195,6 +195,7 @@ public class ApproovInterceptor implements Interceptor {
 
         // request an Approov token for the domain and log unless suppressed
         Approov.TokenFetchResult approovResults = approovService.fetchApproovTokenAndWait(url);
+        ApproovService.recordLastARC(approovResults);
         if (!approovService.isSuppressLoggingUnknownURL()
                 || (approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_URL))
             ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token for " + url + ": " + approovResults.getLoggableToken());
@@ -324,6 +325,7 @@ public class ApproovInterceptor implements Interceptor {
                     continue;
                 }
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
+                ApproovService.recordLastARC(approovResults);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting header: " + header + ", " + approovResults.getStatus().toString());
 
                 // check if the substitution should proceed; the request continues unless the mutator
@@ -377,6 +379,7 @@ public class ApproovInterceptor implements Interceptor {
                 // Note: we can only support one occurrence of the query parameter
                 String queryValue = matcher.group(1);
                 approovResults = Approov.fetchSecureStringAndWait(queryValue, null);
+                ApproovService.recordLastARC(approovResults);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
 
                 // check if the substitution should proceed; the request continues unless the mutator

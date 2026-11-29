@@ -98,6 +98,26 @@ static id configLock = nil;
 // keeps track of whether Approov is initialized
 static BOOL isInitialized = NO;
 
+// lock guarding lastARC
+static id lastARCLock = nil;
+
+// the ARC of the most recent token, secure string or custom JWT fetch made by this
+// layer, for a request or by a direct method, or an empty string if there is none
+static NSString *lastARC = @"";
+
+/**
+ * Records the ARC of a fetch result as the most recent one. An empty or missing ARC
+ * clears the previous value, as the ARC belongs to the last fetch.
+ *
+ * @param result is the fetch result
+ */
+static void ApproovRecordLastARC(ApproovTokenFetchResult *result) {
+  NSString *arc = result.ARC ?: @"";
+  @synchronized(lastARCLock) {
+    lastARC = [arc copy];
+  }
+}
+
 // the current shared ApproovService instance
 static ApproovService *sharedApproovService = nil;
 
@@ -202,6 +222,7 @@ static NSMutableSet<NSString *> *exclusionURLRegexs = nil;
   if (self == [ApproovService class]) {
     initializerLock = [NSObject new];
     configLock = [NSObject new];
+    lastARCLock = [NSObject new];
   }
 }
 
@@ -441,6 +462,9 @@ RCT_EXPORT_METHOD(initialize : (NSString *)config
                    "ApproovServiceMutatorBridge) after initialize if a custom policy is "
                    "still required");
     [[ApproovServiceMutatorBridge shared] resetToDefault];
+    @synchronized(lastARCLock) {
+      lastARC = @"";
+    }
     initialConfigString = config;
     isInitialized = YES;
     if (ApproovIsEnabled()) {
@@ -583,7 +607,12 @@ RCT_EXPORT_METHOD(getServerAdjustedCurrentTimeMS : (RCTPromiseResolveBlock)
 }
 
 /**
- * Gets the last ARC (Attestation Response Code) code.
+ * Gets the Attestation Response Code (ARC) of the most recent token, secure
+ * string or custom JWT fetch made by this layer, for a request or by a direct
+ * method. It makes no fetch of its own, so it can be read after a rejected
+ * request. An empty string is returned if no fetch has been made since
+ * initialization, if the last fetch carried no ARC, or if ARC is not enabled for
+ * the account.
  *
  * @param resolve is used if the operation resolved without error (returns
  * NSString)
@@ -591,44 +620,11 @@ RCT_EXPORT_METHOD(getServerAdjustedCurrentTimeMS : (RCTPromiseResolveBlock)
  */
 RCT_EXPORT_METHOD(getLastARC : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
-  if (!isInitialized || !ApproovIsEnabled()) {
-    resolve(@"");
-    return;
+  NSString *arc;
+  @synchronized(lastARCLock) {
+    arc = lastARC;
   }
-
-  // Get the dynamic pins from Approov
-  NSDictionary<NSString *, NSArray<NSString *> *> *approovPins =
-      [Approov getPins:@"public-key-sha256"];
-  if (approovPins == nil || approovPins.count == 0) {
-    ApproovLogE(@"ApproovService: no host pinning information available");
-    resolve(@"");
-    return;
-  }
-  // The approovPins contains a map of hostnames to pin strings. Skip '*' and
-  // use another hostname if available.
-  NSString *hostname = nil;
-  for (NSString *key in approovPins.allKeys) {
-    if (![key isEqualToString:@"*"]) {
-      hostname = key;
-      break;
-    }
-  }
-  if (hostname != nil) {
-    NSString *fetchURL =
-        [hostname containsString:@"://"] ? hostname
-                                          : [@"https://" stringByAppendingString:hostname];
-    ApproovTokenFetchResult *result =
-        [Approov fetchApproovTokenAndWait:fetchURL];
-    // Check if a token was fetched successfully and return its arc code
-    if (result.token != nil && result.token.length > 0) {
-      if (result.ARC != nil) {
-        resolve(result.ARC);
-        return;
-      }
-    }
-  }
-  ApproovLogI(@"ApproovService: ARC code unavailable");
-  resolve(@"");
+  resolve(arc ?: @"");
 }
 
 /**
@@ -998,6 +994,7 @@ RCT_EXPORT_METHOD(precheck : (RCTPromiseResolveBlock)
   }
   [Approov
       fetchSecureString:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         if (result.status == ApproovTokenFetchStatusUnknownKey)
           ApproovLogI(@"precheck: passed");
         else
@@ -1142,6 +1139,7 @@ RCT_EXPORT_METHOD(fetchToken : (NSString *)url resolver : (
   }
   [Approov
       fetchApproovToken:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchToken %@: %@", url,
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if ((result.status == ApproovTokenFetchStatusNoNetwork) ||
@@ -1252,6 +1250,7 @@ RCT_EXPORT_METHOD(fetchSecureString : (NSString *)key newDef : (NSString *)
   // fetch any secure string keyed by the value
   [Approov
       fetchSecureString:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchSecureString %@ for %@: %@", type, key,
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if (result.status == ApproovTokenFetchStatusRejected) {
@@ -1349,6 +1348,7 @@ RCT_EXPORT_METHOD(fetchCustomJWT : (NSString *)payload resolver : (
 
   [Approov
       fetchCustomJWT:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchCustomJWT: %@",
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if (result.status == ApproovTokenFetchStatusRejected) {
@@ -1716,6 +1716,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
 
   // fetch the Approov token and log the result
   ApproovTokenFetchResult *result = [Approov fetchApproovTokenAndWait:url];
+  ApproovRecordLastARC(result);
   if (!suppressLoggingUnknownURL ||
       ([result status] != ApproovTokenFetchStatusUnknownURL))
     ApproovLogD(@"token for %@: %@", url, [result loggableToken]);
@@ -1873,6 +1874,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       result = [Approov
           fetchSecureStringAndWait:[value substringFromIndex:prefix.length
       ]:nil];
+      ApproovRecordLastARC(result);
       status = [result status];
       ApproovLogD(@"substituting header %@: %@", header, ApproovStatusName(status));
       NSError *mutatorError = nil;
@@ -1936,6 +1938,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       // the request contains the query parameter we want to replace
       NSString *matchText = [url substringWithRange:[match rangeAtIndex:1]];
       result = [Approov fetchSecureStringAndWait:matchText:nil];
+      ApproovRecordLastARC(result);
       status = [result status];
       ApproovLogD(@"substituting query parameter %@: %@", key, ApproovStatusName(status));
       NSError *mutatorError = nil;

@@ -125,6 +125,10 @@ public class ApproovService extends ReactContextBaseJavaModule {
     // any initial configuration used in order to detect a difference
     private static String initialConfig = null;
 
+    // the ARC of the most recent token, secure string or custom JWT fetch made by this layer, or
+    // empty if none carried one
+    private static volatile String lastARC = "";
+
     // the application context used for certain framework calls
     private Context applicationContext;
 
@@ -1291,6 +1295,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
                             "re-apply it after initialize if it is still required");
                 isInitialized = false;
                 initialConfig = null;
+                lastARC = "";
                 useApproovStatusIfNoToken = false;
                 // the defaults, or what approov.props set at launch
                 approovTokenHeader = (launchTokenHeader != null) ? launchTokenHeader : APPROOV_TOKEN_HEADER;
@@ -1377,9 +1382,11 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Gets the last ARC (Attestation Response Code) code.
-     *
-     * Always resolves with a string (ARC or empty string).
+     * Gets the Attestation Response Code (ARC) from the most recent token, secure string or custom
+     * JWT fetch made by this layer, either by the interceptor or by a direct method. It performs no
+     * fetch of its own, so it can be read after a rejected request to correlate with your backend
+     * API. An empty string is resolved if no fetch has been made since initialization, if the last
+     * fetch carried no ARC, or if ARC is not enabled for the account.
      *
      * @param promise React Native promise to resolve with ARC string or empty
      *                string
@@ -1387,52 +1394,18 @@ public class ApproovService extends ReactContextBaseJavaModule {
     @ReactMethod
     public void getLastARC(Promise promise) {
         log(LOG_INFO, TAG, "ApproovService: getLastARC");
-        if (!isInitialized || !isApproovEnabled()) {
-            promise.resolve("");
-            return;
-        }
+        promise.resolve(lastARC);
+    }
 
-        // Get the dynamic pins from Approov
-        Map<String, List<String>> approovPins = Approov.getPins("public-key-sha256");
-        if (approovPins == null || approovPins.isEmpty()) {
-            log(LOG_ERROR, TAG, "ApproovService: no host pinning information available");
-            promise.resolve("");
-            return;
-        }
-        // The approovPins contains a map of hostnames to pin strings. Skip '*' and use
-        // another hostname if available.
-        String hostname = null;
-        for (String key : approovPins.keySet()) {
-            if (!"*".equals(key)) {
-                hostname = key;
-                break;
-            }
-        }
-        if (hostname != null) {
-            try {
-                final String fetchURL = hostname.contains("://") ? hostname : "https://" + hostname;
-                Approov.fetchApproovToken(new Approov.TokenFetchCallback() {
-                    @Override
-                    public void approovCallback(Approov.TokenFetchResult result) {
-                        if (result.getToken() != null && !result.getToken().isEmpty()) {
-                            String arc = result.getARC();
-                            if (arc != null) {
-                                promise.resolve(arc);
-                                return;
-                            }
-                        }
-                        log(LOG_INFO, TAG, "ApproovService: ARC code unavailable");
-                        promise.resolve("");
-                    }
-                }, fetchURL);
-            } catch (Exception e) {
-                log(LOG_ERROR, TAG, "ApproovService: error fetching ARC", e);
-                promise.resolve("");
-            }
-        } else {
-            log(LOG_INFO, TAG, "ApproovService: ARC code unavailable");
-            promise.resolve("");
-        }
+    /**
+     * Records the ARC of a fetch result as the most recent one. An empty or null ARC clears the
+     * previous value, as the ARC belongs to the last fetch.
+     *
+     * @param approovResults is the fetch result, or null if the fetch failed without a result
+     */
+    static void recordLastARC(Approov.TokenFetchResult approovResults) {
+        String arc = (approovResults != null) ? approovResults.getARC() : null;
+        lastARC = (arc != null) ? arc : "";
     }
 
     /**
@@ -2078,6 +2051,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             if (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
                 log(LOG_INFO, TAG, "precheck: passed");
             else
@@ -2212,6 +2186,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchToken: " + result.getStatus().toString());
             if ((result.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
                     (result.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
@@ -2354,6 +2329,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchSecureString " + type + " for " + key + ": " + result.getStatus().toString());
             if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
                 // the secure string fetch has been rejected
@@ -2438,6 +2414,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchCustomJWT: " + result.getStatus().toString());
             if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
                 // the custom JWT fetch has been rejected

@@ -68,24 +68,35 @@ public class ApproovServicePublicApiTest {
             + "\"pins\": {\"public-key-sha256\": {\"example.com\": [\"" + pin + "\"]}}");
     }
 
-    @Test
-    public void getLastArcReturnsArcOnlyAfterSuccessfulFetch() throws Exception {
-        loadExampleScenario(PIN_B);
-        ApproovService service = MiniSdkHarness.initializedService(reactContext);
+    // calls a method that resolves its promise and returns the resolved value
+    private static Object resolved(java.util.function.Consumer<Promise> call) throws Exception {
         CountDownLatch done = new CountDownLatch(1);
-        AtomicReference<Object> arc = new AtomicReference<>();
+        AtomicReference<Object> value = new AtomicReference<>();
         Promise promise = mock(Promise.class);
         doAnswer(invocation -> {
-            arc.set(invocation.getArgument(0));
+            value.set(invocation.getArgument(0));
             done.countDown();
             return null;
         }).when(promise).resolve(any());
+        call.accept(promise);
+        assertTrue("the promise did not resolve", done.await(5, TimeUnit.SECONDS));
+        return value.get();
+    }
 
-        service.getLastARC(promise);
+    @Test
+    public void getLastArcReturnsTheArcOfTheLastFetchWithoutFetching() throws Exception {
+        loadExampleScenario(PIN_B);
+        ApproovService service = MiniSdkHarness.initializedService(reactContext);
 
-        assertTrue("getLastARC did not resolve", done.await(5, TimeUnit.SECONDS));
+        // no fetch has been made since initialization
+        assertEquals("", resolved(service::getLastARC));
+
         // the ARC the mini-SDK puts on a successful token fetch for the pinned host
-        assertEquals("IXPSB7TRK26LXE3M", arc.get());
+        resolved(promise -> service.fetchToken("https://example.com/", promise));
+        try (MockedStatic<Approov> sdk = mockStatic(Approov.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            assertEquals("IXPSB7TRK26LXE3M", resolved(service::getLastARC));
+            sdk.verifyNoInteractions();
+        }
     }
 
     @Test

@@ -417,7 +417,7 @@ ApproovService.getLastARC();
 ```
 This function returns a `Promise` providing the result.
 
-The ARC code should ideally be returned from your server as part of a rejected API call (such as for an invalid JWT token or missing token). However, if you are unable to customize your server response to include the ARC code (for example, when using a WAF service), you can use this method to obtain the ARC code. Be aware that if the device has recently experienced a network transition or temporary connectivity loss and a request has been made without an Approov Token, you might receive an incorrect or outdated ARC code from this method if connectivity is available at the time the call is made.
+The ARC code should ideally be returned from your server as part of a rejected API call (such as for an invalid JWT token or missing token). However, if you are unable to customize your server response to include the ARC code (for example, when using a WAF service), you can use this method to obtain the ARC code. It returns the ARC of the last token, secure string or custom JWT fetch that the package made, and it does not fetch. It returns an empty string if there was no fetch since initialization or the last fetch had no ARC.
 
 ## getServerAdjustedCurrentTimeMS
 Gets the current time in milliseconds since the epoch, corrected to the Approov servers' clock.

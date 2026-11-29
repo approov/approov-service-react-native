@@ -873,7 +873,7 @@ Monitoring and analyzing rejections is a key part of your security strategy. Ide
 #### Why Server-Side Logging is Preferred
 While you can obtain these values directly from the SDK using `ApproovService.getLastARC()`, it is generally safer and more reliable to log them from the server response for several reasons:
 
-1.  **Avoid Misleading Network Events**: On poor network connections, a call to `getLastARC()` can inadvertently trigger a background network event that successfully completes a delayed attestation. This might provide an ARC associated with a *successful* attestation that occurred *after* your original request failed, creating confusing telemetry.
+1.  **Avoid Misleading Results**: `getLastARC()` returns the ARC of the last fetch that the package made. This fetch can be for a different request than the one that your server rejected.
 2.  **Corporate Firewall & MITM Bypass**: If your custom native mutator allows a request to proceed on `MITM_DETECTED` (a common result of corporate firewalls), the request is sent without a token. In this state, `getLastARC()` will not yet have a rejection code available for that specific attempt.
 3.  **Accuracy and Correlation**: Logging the ARC that the server actually observed and used as the basis for rejection ensures perfect correlation in your monitoring dashboards.
 

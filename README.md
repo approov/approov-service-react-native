@@ -94,7 +94,7 @@ async function startProtectedRequests() {
 }
 ```
 
-If you prefer component-wrapped startup, wrap your application with `ApproovProvider`. The same initialization requirement applies: protected requests must remain blocked until initialization completes successfully, including requests started outside the provider's children. Initialization resets the token, binding and substitution headers, exclusion regexes and any service mutator, so apply those in `onInitialized`, which runs after each successful initialization and before `approovReady` becomes true. `onInit` runs *before* initialization, so anything it sets from that list is lost. See [Configuration Is Reset By Initialization](USAGE.md#configuration-is-reset-by-initialization):
+If you prefer component-wrapped startup, wrap your application with `ApproovProvider`. The same initialization requirement applies: protected requests must remain blocked until initialization completes successfully, including requests started outside the provider's children. Initialization resets the token, binding and substitution headers, exclusion regexes and any service mutator, so apply those in `onInitialized`, which runs after each successful initialization and before `approovReady` becomes true. `onInit` runs *before* initialization, so anything it sets from that list is lost. See [Configuration Is Reset By Initialization](ADVANCED.md#configuration-is-reset-by-initialization):
 
 ```javascript
 const approovConfiguration = () => {
@@ -120,7 +120,7 @@ Once initialization succeeds, network requests may have Approov tokens, message 
 
 A backend can check the install signature only when the Approov token carries the install public key. Turn this on for your account with `approov policy -setInstallPubKey on` (see [installation message signing](https://docs.approov.io/operations/message-signing/installation/)).
 
-**WebSockets are not supported.** A WebSocket connection, including GraphQL subscriptions carried over one, is passed through without an Approov token, secure string substitution or message signature, and Approov does not pin it. Protect only HTTPS requests with Approov; GraphQL queries and mutations sent over HTTPS are protected like any other request. See [USAGE.md](USAGE.md#websockets-are-not-supported).
+**WebSockets are not supported.** A WebSocket connection, including GraphQL subscriptions carried over one, is passed through without an Approov token, secure string substitution or message signature, and Approov does not pin it. Protect only HTTPS requests with Approov; GraphQL queries and mutations sent over HTTPS are protected like any other request. See [ADVANCED.md](ADVANCED.md#websockets-are-not-supported).
 
 Support is provided for the [rn-fetch-blob](https://github.com/joltup/rn-fetch-blob) networking stack through the [@approov/rn-fetch-blob](https://www.npmjs.com/package/@approov/rn-fetch-blob) fork:
 
@@ -145,7 +145,7 @@ Your Approov onboarding email should contain a link to [Live Metrics Graphs](htt
 ## Next Steps
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) for the service layer's network interception design on iOS and Android, race conditions, interference from third-party SDKs, and the `fetchWithApproov` alternative.
-- Read [USAGE.md](USAGE.md) for detailed instructions on message signing, token binding, custom network mutators, API protection, and secrets protection.
+- Read [ADVANCED.md](ADVANCED.md) for detailed instructions on message signing, token binding, custom network mutators, API protection, and secrets protection.
 - Read [REFERENCE.md](REFERENCE.md) for the complete React Native `ApproovService` interface.
 - Read [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for platform-specific setup and runtime diagnostics.
 - See the [Quickstart](https://github.com/approov/quickstart-react-native) sample application for a working integration.

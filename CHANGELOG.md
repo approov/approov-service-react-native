@@ -3,7 +3,7 @@
 ## [3.7.0] - 2026-11-28
 
 - **Breaking: Approov SDK 3.7.0 and iOS 12**: the package uses Approov SDK 3.7.0 on Android and iOS. The minimum iOS version is now 12.0.
-- **Added: combined message signer**: `setServiceMutatorType(mask, { signature: 'both' })` adds the install and the account signature. Natively, `ApproovDefaultMessageSigning.combined()` and `combined(decisions)` (Android) or `combined(decisions:)` (iOS) do the same with the decisions you pass. See [Message Signing](USAGE.md#message-signing).
+- **Added: combined message signer**: `setServiceMutatorType(mask, { signature: 'both' })` adds the install and the account signature. Natively, `ApproovDefaultMessageSigning.combined()` and `combined(decisions)` (Android) or `combined(decisions:)` (iOS) do the same with the decisions you pass. See [Message Signing](ADVANCED.md#message-signing).
 - **Added: standard native mutators**: `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` (Android), `.CLOSE_FAILURE` and `.ALWAYS_PROCEED` (iOS). `DEFAULT` does not change.
 - **Added: `getServerAdjustedCurrentTimeMS()`**: the current time corrected to the Approov servers' clock. See [REFERENCE.md](REFERENCE.md#getserveradjustedcurrenttimems).
 - **Changed: signature times**: message signatures take their `created` and `expires` times from the Approov servers' clock. If the server time is not available, they use the device clock.
@@ -23,6 +23,7 @@
 - **Changed: `getLastARC()`**: returns the ARC of the last token, secure string or custom JWT fetch that the package made. It does not fetch. It returns an empty string if there was no fetch since initialization or the last fetch had no ARC.
 - **Breaking: `prefetch()` and `setProceedOnNetworkFail()` are removed**: the SDK manages prefetch. The package makes no prefetch of its own, and the `init.prefetch` property has no effect. Remove these calls from your app.
 - **Changed: install steps in the README**: the iOS step gives the `approov-ios-sdk` pod line that SDK 3.7.0 needs. The Android step tells how to resolve an `application@label` manifest merge conflict. The README also tells that a backend can check the install signature only when the account sets `approov policy -setInstallPubKey on`.
+- **Changed: `USAGE.md` is now `ADVANCED.md`**: this guide gives the options that a standard integration does not need, as in the other Approov service packages.
 
 ## [3.5.18] - 2026-10-05
 

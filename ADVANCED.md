@@ -1,4 +1,4 @@
-# Usage
+# Advanced Options
 
 This document describes the features and functionality of the Approov Service for React Native. It provides details on how to interact with the service layer and customize its behavior to suit your application's needs.
 

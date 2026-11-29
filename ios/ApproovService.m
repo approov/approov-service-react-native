@@ -2128,10 +2128,19 @@ static NSDictionary<NSString *, NSDictionary<NSNumber *, NSData *> *> *sSPKIHead
     return ApproovTrustDecisionNotPinned;
   }
 
-  // get the Approov pins for the host domain
+  // get the Approov pins for the host domain, looked up without regard to case or
+  // a trailing dot, as the host of a URL may carry either
   NSDictionary<NSString *, NSArray<NSString *> *> *approovPins =
       [Approov getPins:@"public-key-sha256"];
-  NSArray<NSString *> *pinsForHost = approovPins[host];
+  NSString *wantedHost = ApproovNormalisedHost(host);
+  NSArray<NSString *> *pinsForHost = nil;
+  for (NSString *domain in approovPins) {
+    if (![domain isEqualToString:@"*"] && [ApproovNormalisedHost(domain) isEqualToString:wantedHost]) {
+      pinsForHost = approovPins[domain];
+      break;
+    }
+  }
+  BOOL isAddedDomain = (pinsForHost != nil);
 
   // if there are no pins for the domain (but the host is present) then use any
   // managed trust roots instead
@@ -2140,7 +2149,26 @@ static NSDictionary<NSString *, NSDictionary<NSNumber *, NSData *> *> *sSPKIHead
 
   // if we are not pinning then we consider this level of trust to be acceptable
   if ((pinsForHost == nil) || [pinsForHost count] == 0) {
-    ApproovLogD(@"verifyPins host %@ not pinned", host);
+    if (isAddedDomain) {
+      // a domain added to Approov with no pins and no managed trust roots is a
+      // configuration problem worth one warning per host
+      static NSMutableSet<NSString *> *unpinnedAddedHosts = nil;
+      static dispatch_once_t unpinnedAddedHostsOnce;
+      dispatch_once(&unpinnedAddedHostsOnce, ^{ unpinnedAddedHosts = [NSMutableSet set]; });
+      BOOL firstForHost = NO;
+      @synchronized(unpinnedAddedHosts) {
+        if (![unpinnedAddedHosts containsObject:wantedHost]) {
+          [unpinnedAddedHosts addObject:wantedHost];
+          firstForHost = YES;
+        }
+      }
+      if (firstForHost)
+        ApproovLogW(@"verifyPins host %@ is added to Approov but has no pins", host);
+      else
+        ApproovLogD(@"verifyPins host %@ is added to Approov but has no pins", host);
+    } else {
+      ApproovLogD(@"verifyPins host %@ not pinned", host);
+    }
     return ApproovTrustDecisionNotPinned;
   }
 

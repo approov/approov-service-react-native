@@ -832,6 +832,73 @@ static void TestUnprotectedDomainsAreUnaffectedByPinningFailures(void) {
              @"Unprotected domains should be forwarded unchanged");
 }
 
+// Captures the server trust of a TLS connection, then lets the system evaluate it.
+@interface ApproovTrustCaptureDelegate : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic) SecTrustRef serverTrust;
+@end
+
+@implementation ApproovTrustCaptureDelegate
+- (void)URLSession:(NSURLSession *)session
+    didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+      completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completionHandler {
+  (void)session;
+  SecTrustRef trust = challenge.protectionSpace.serverTrust;
+  @synchronized(self) {
+    if ((trust != NULL) && (_serverTrust == NULL))
+      _serverTrust = (SecTrustRef)CFRetain(trust);
+  }
+  completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+- (void)dealloc {
+  if (_serverTrust != NULL)
+    CFRelease(_serverTrust);
+}
+@end
+
+// Gets the server trust the protected test host presents.
+static SecTrustRef CaptureTargetServerTrust(ApproovTrustCaptureDelegate *delegate) {
+  dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]
+                                                        delegate:delegate
+                                                   delegateQueue:nil];
+  [[session dataTaskWithURL:[NSURL URLWithString:TargetURL()]
+          completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            (void)data;
+            (void)response;
+            (void)error;
+            dispatch_semaphore_signal(semaphore);
+          }] resume];
+  dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+  [session finishTasksAndInvalidate];
+  @synchronized(delegate) {
+    return delegate.serverTrust;
+  }
+}
+
+// The pins of a host are looked up without regard to case or a trailing dot, so a host written as
+// "API.example.com." is pinned like "api.example.com".
+static void TestPinsAreLookedUpByNormalisedHost(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(nil);
+  InitializeService(service, nil);
+
+  ApproovTrustCaptureDelegate *delegate = [[ApproovTrustCaptureDelegate alloc] init];
+  SecTrustRef trust = CaptureTargetServerTrust(delegate);
+  AssertTrue(trust != NULL, @"The protected test host should present a server trust");
+  if (trust == NULL)
+    return;
+
+  NSString *variant = [TargetHost().uppercaseString stringByAppendingString:@"."];
+  AssertEqualObjects(@(ApproovTrustDecisionAllow), @([service verifyPins:trust forHost:TargetHost()]),
+                     @"The protected test host should match its pins");
+  AssertEqualObjects(@(ApproovTrustDecisionAllow), @([service verifyPins:trust forHost:variant]),
+                     @"An upper case host with a trailing dot should match the same pins");
+
+  [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
+  AssertEqualObjects(@(ApproovTrustDecisionBlock), @([service verifyPins:trust forHost:variant]),
+                     @"An upper case host with a trailing dot must be blocked by pins that do not match");
+}
+
 static void TestDynamicPinningUpdateChangesTrustDecisionEndToEnd(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
@@ -3195,6 +3262,7 @@ int main(void) {
       ^{ TestExcludedProtectedURLStillExercisesPinning(); },
       ^{ TestUnprotectedDomainsAreUnaffectedByPinningFailures(); },
       ^{ TestDynamicPinningUpdateChangesTrustDecisionEndToEnd(); },
+      ^{ TestPinsAreLookedUpByNormalisedHost(); },
       ^{ TestFetchTokenReturnsSignedTokenWithExpectedClaims(); },
       ^{ TestFetchSecureStringReturnsConfiguredValue(); },
       ^{ TestFetchSecureStringWithUnknownKeyResolvesNil(); },

@@ -2942,10 +2942,13 @@ static ApproovInterceptorResult *InterceptPlaceholderRequest(ApproovService *ser
 }
 
 // Secure strings are substituted only on a protected channel, which needs https. An http request keeps
-// every placeholder as the app wrote it, even when its token fetch succeeds.
+// every placeholder as the app wrote it. The mini-SDK answers BAD_URL for a cleartext URL, so
+// ALWAYS_PROCEED is installed to let the request proceed.
 static void TestSecureStringsNotSubstitutedOnHTTP(void) {
   ApproovService *service = SecureStringPlaceholderService();
-  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"SUCCESS\"}}"];
+  AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service setServiceMutatorType:2047.0 sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+  });
 
   NSString *url = [NSString stringWithFormat:@"http://%@/?api_key=query-key", TargetHost()];
   ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, url);

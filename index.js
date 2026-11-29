@@ -69,12 +69,6 @@ async function extractRequestBody(request) {
 // non-enumerable Proxy-trapped methods (e.g. setUseApproovStatusIfNoToken).
 const ApproovService = new Proxy(NativeApproovService || {}, {
     get(target, prop) {
-        if (prop === 'setProceedOnNetworkFail') {
-            return () => {
-                // No-op for backwards compatibility. This function no longer does anything.
-                console.warn('ApproovService.setProceedOnNetworkFail() is deprecated and has no effect.')
-            }
-        }
         if (prop === 'fetchWithApproov') {
             return async (input, init = {}) => {
                 let url;

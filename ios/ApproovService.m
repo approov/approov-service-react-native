@@ -124,10 +124,6 @@ static ApproovService *sharedApproovService = nil;
 // original config string used during initialization
 static NSString *initialConfigString = nil;
 
-// keeps track of whether a prefetch request has been made prior to
-// initialization
-static BOOL pendingPrefetch = NO;
-
 static BOOL ApproovIsEnabled(void) {
   // Read under initializerLock so the request path never observes a torn/partial
   // state while a re-initialization is committing the config under the same lock.
@@ -136,9 +132,6 @@ static BOOL ApproovIsEnabled(void) {
            [initialConfigString length] != 0;
   }
 }
-
-// proceedOnNetworkFail has been removed; network failure handling is now
-// controlled entirely via ApproovServiceMutator
 
 // YES if the status should be used as the token header value if the token is
 // empty
@@ -283,12 +276,6 @@ static NSMutableSet<NSString *> *exclusionURLRegexs = nil;
 
       // get the Approov properties
       ApproovProps *props = [ApproovProps sharedProps];
-
-      // perform a prefetch if required
-      NSString *prefetch = [props valueForKey:@"init.prefetch"];
-      if ((prefetch != nil) && [prefetch boolValue]) {
-        [self prefetch];
-      }
 
       // set any token header and prefix
       NSString *tokenHeader = [props valueForKey:@"token.name"];
@@ -473,10 +460,6 @@ RCT_EXPORT_METHOD(initialize : (NSString *)config
     } else {
       ApproovLogI(@"initialized without Approov SDK");
     }
-    if (pendingPrefetch) {
-      [self prefetch];
-      pendingPrefetch = NO;
-    }
     resolve(nil);
   }
 }
@@ -654,17 +637,6 @@ RCT_EXPORT_METHOD(setInstallAttrsInToken : (NSString *)attrs resolver : (
   } @catch (NSException *exception) {
     reject(@"setInstallAttrsInToken", exception.reason, nil);
   }
-}
-
-/**
- * @deprecated This method has no effect. Network failure handling is now
- * controlled entirely via ApproovServiceMutator. Custom behaviour for
- * NO_NETWORK, POOR_NETWORK and MITM_DETECTED can be implemented by overriding
- * handleInterceptorFetchTokenResult in a custom mutator.
- */
-RCT_EXPORT_METHOD(setProceedOnNetworkFail) {
-  ApproovLogW(@"setProceedOnNetworkFail: deprecated no-op - use "
-              @"ApproovServiceMutator instead");
 }
 
 /**
@@ -931,33 +903,6 @@ RCT_EXPORT_METHOD(removeExclusionURLRegex : (NSString *)urlRegex) {
     [exclusionURLRegexs removeObject:urlRegex];
   }
   ApproovLogI(@"removeExclusionURLRegex %@", urlRegex);
-}
-
-/**
- * Prefetches to lower the effective latency of a subsequent token or secure
- * string fetch by starting the operation earlier so the subsequent fetch may be
- * able to use cached data.
- */
-RCT_EXPORT_METHOD(prefetch) {
-  if (ApproovIsEnabled()) {
-    ApproovLogI(@"prefetch initiated");
-    [Approov
-        fetchApproovToken:^(ApproovTokenFetchResult *result) {
-          if ((result.status == ApproovTokenFetchStatusSuccess) ||
-              (result.status == ApproovTokenFetchStatusUnknownURL) ||
-              (result.status == ApproovTokenFetchStatusUnprotectedURL))
-            ApproovLogI(@"prefetch completed okay");
-          else
-            ApproovLogI(
-                @"prefetch: %@",
-                [Approov stringFromApproovTokenFetchStatus:result.status]);
-        }:@"approov.io"];
-  } else if (isInitialized) {
-    ApproovLogI(@"prefetch bypassed because Approov is disabled");
-  } else {
-    ApproovLogI(@"prefetch pending");
-    pendingPrefetch = YES;
-  }
 }
 
 /*

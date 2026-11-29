@@ -187,14 +187,11 @@ describe('ApproovService JS interface', () => {
     });
   });
 
-  test('setProceedOnNetworkFail remains a deprecation no-op', () => {
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  test('setProceedOnNetworkFail and prefetch are not part of the API', () => {
     setNativeService({});
 
-    expect(() => ApproovService.setProceedOnNetworkFail()).not.toThrow();
-    expect(warnSpy).toHaveBeenCalledWith(
-      'ApproovService.setProceedOnNetworkFail() is deprecated and has no effect.'
-    );
+    expect(ApproovService.setProceedOnNetworkFail).toBeUndefined();
+    expect(ApproovService.prefetch).toBeUndefined();
   });
 
   test('exposes stable log level constants', () => {

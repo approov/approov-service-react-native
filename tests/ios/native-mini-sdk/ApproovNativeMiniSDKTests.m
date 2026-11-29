@@ -3307,6 +3307,15 @@ static void TestGetLastARCReportsTheMostRecentFetch(void) {
   AssertEqualObjects(@"", cleared[@"value"], @"A fetch with no ARC should clear the last ARC");
 }
 
+// The layer makes no prefetch of its own and has no native setProceedOnNetworkFail.
+static void TestLayerHasNoPrefetchOrProceedOnNetworkFail(void) {
+  ApproovService *service = FreshService();
+  AssertTrue(![service respondsToSelector:NSSelectorFromString(@"prefetch")],
+             @"The layer must not export its own prefetch");
+  AssertTrue(![service respondsToSelector:NSSelectorFromString(@"setProceedOnNetworkFail")],
+             @"The layer must not export setProceedOnNetworkFail natively");
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3431,6 +3440,7 @@ int main(void) {
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },
       ^{ TestOneMutatorDecidesTheWholeRequest(); },
       ^{ TestGetLastARCReportsTheMostRecentFetch(); },
+      ^{ TestLayerHasNoPrefetchOrProceedOnNetworkFail(); },
 
     ];
 

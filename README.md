@@ -37,13 +37,21 @@ expo install @approov/approov-service-react-native
 
 ## Manifest / Project Changes
 
-For iOS you must install [pod](https://cocoapods.org/) dependencies. Change to the `ios` directory and run:
+For iOS you must install [pod](https://cocoapods.org/) dependencies. The package needs the Approov iOS SDK 3.7.0, which is not on the CocoaPods trunk. Add this line to your app target in `ios/Podfile`:
+
+```ruby
+pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'
+```
+
+Then change to the `ios` directory and run:
 
 ```shell
 pod install
 ```
 
 Do not worry if this generates warnings about duplicate UUIDs.
+
+For Android, if the manifest merge reports a conflict on `application@label`, add `tools:replace="android:label"` to your `<application>` element. The `tools` prefix needs `xmlns:tools="http://schemas.android.com/tools"` on the `<manifest>` element.
 
 ## Initializing Approov
 
@@ -109,6 +117,8 @@ The config string is provided in your Approov onboarding email.
 On Android, token processing uses an application interceptor and certificate pinning uses a network interceptor. Clients share the service's pin state: initialization loads pins before its promise resolves, and SDK configuration updates refresh that state for existing clients. Creating clients does not fetch pins. The initial SDK pin fetch can still block initialization. Approov pins replace the client's built-in pinning policy; customer pins are not merged. Every HTTPS network exchange checks the current pins against the certificate chain the trust manager verified, including exchanges on reused connections; these checks do not fetch pins from the SDK.
 
 Once initialization succeeds, network requests may have Approov tokens, message signatures, dynamic pinning, or secure substitutions applied. Initially you will not have set which API domains to protect, so requests are unchanged, but the service will contact the Approov cloud and log `UNKNOWN_URL` (Android) or `unknown URL` (iOS).
+
+A backend can check the install signature only when the Approov token carries the install public key. Turn this on for your account with `approov policy -setInstallPubKey on` (see [installation message signing](https://docs.approov.io/operations/message-signing/installation/)).
 
 **WebSockets are not supported.** A WebSocket connection, including GraphQL subscriptions carried over one, is passed through without an Approov token, secure string substitution or message signature, and Approov does not pin it. Protect only HTTPS requests with Approov; GraphQL queries and mutations sent over HTTPS are protected like any other request. See [USAGE.md](USAGE.md#websockets-are-not-supported).
 

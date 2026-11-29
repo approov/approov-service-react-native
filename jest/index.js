@@ -76,13 +76,11 @@ const ApproovService = {
   isApproovEnabled: resolved(true),
   isInterceptorActive: resolved(true),
   precheck: resolved(undefined),
-  prefetch: fn(() => {}),
 
   // requests: fetchWithApproov behaves as fetch, so the app's fetch mocks apply
   fetchWithApproov: fn((input, init) => fetch(input, init)),
 
   // configuration
-  setProceedOnNetworkFail: fn(() => {}),
   setUseApproovStatusIfNoToken: fn(() => {}),
   setSessionMetadataCollectionEnabled: fn(() => {}),
   getSessionMetadataCollectionEnabled: resolved(true),

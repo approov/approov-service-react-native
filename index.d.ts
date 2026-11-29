@@ -35,10 +35,6 @@ export declare class ApproovService {
    * not supported.
    */
   static fetchWithApproov(input: string | Request, init?: RequestInit): Promise<Response>;
-  /**
-   * @deprecated This function is a no-op and has no effect.
-   */
-  static setProceedOnNetworkFail(): void;
   static setUseApproovStatusIfNoToken(shouldUse: boolean): void;
   static setSessionMetadataCollectionEnabled(enabled: boolean): void;
   static getSessionMetadataCollectionEnabled(): Promise<boolean>;
@@ -125,7 +121,6 @@ export declare class ApproovService {
 
   static addExclusionURLRegex(urlRegex: string): void;
   static removeExclusionURLRegex(urlRegex: string): void;
-  static prefetch(): void;
   static precheck(): Promise<void>;
   static getDeviceID(): Promise<String>;
   static setDataHashInToken(data: string): Promise<void>;

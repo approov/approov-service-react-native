@@ -1273,19 +1273,12 @@ public class ApproovServiceMiniSdkTest {
     private void resetServiceState() throws Exception {
         setStaticField("isInitialized", false);
         setStaticField("initialConfig", null);
-        setInstanceField("pendingPrefetch", false);
     }
 
     private void setStaticField(String name, Object value) throws Exception {
         Field field = ApproovService.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(null, value);
-    }
-
-    private void setInstanceField(String name, Object value) throws Exception {
-        Field field = ApproovService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
     }
 
     private interface PromiseAction {

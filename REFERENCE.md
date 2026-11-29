@@ -89,13 +89,6 @@ This function returns a `Promise` that resolves to a standard WHATWG `Response` 
 * No `AbortController` cancellation.
 * No React Native networking event model features (for example upload/download progress hooks).
 
-## setProceedOnNetworkFail
-*OBSOLETE:* Do not use this method. It is deprecated and does nothing.
-
-```Javascript
-ApproovService.setProceedOnNetworkFail();
-```
-
 ## setUseApproovStatusIfNoToken
 Sets a flag indicating if the Approov fetch status should be used as the token header value if the actual token fetch fails or returns an empty token. This allows your backend to distinguish between different failure reasons (e.g., `NO_NETWORK`, `MITM_DETECTED`) even when the `Approov-Token` would otherwise be empty or missing.
 
@@ -313,15 +306,6 @@ The mask is validated before it is applied. It must be a finite, integral 32-bit
 On iOS, `NO_NETWORK_PERMISSION` and `MISSING_LIB_DEPENDENCY` have no equivalent Approov status and are inert (harmless) if included.
 
 This function returns a `Promise` that resolves once the selected policy has been installed.
-
-## prefetch
-*OBSOLETE:* the prefetch operation is now performed automatically by the platform SDK upon invoking `initialize`.
-
-Prefetches to lower the effective latency of a subsequent token or secure string fetch by starting the operation earlier so the subsequent fetch may be able to use cached data.
-
-```Javascript
-ApproovService.prefetch();
-```
 
 ## precheck
 Helps developers verify that Approov is correctly integrated and the environment is set up properly, especially during initial development and onboarding. Performs a precheck to determine if the app will pass attestation. This requires [secure strings](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) to be enabled for the account, although no strings need to be set up. If the

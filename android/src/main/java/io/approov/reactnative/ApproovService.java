@@ -135,10 +135,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     // true if the host app is debuggable, which gates forwarding of local development hosts
     private final boolean appDebuggable;
 
-    // flag indicating if there is a pending prefetch to be executed upon
-    // initialization
-    private boolean pendingPrefetch;
-
     // application config options
     private boolean useApproovStatusIfNoToken;
 
@@ -666,7 +662,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
         super(reactContext);
         applicationContext = reactContext;
         appDebuggable = isDebuggable(reactContext);
-        pendingPrefetch = false;
         suppressLoggingUnknownURL = false;
         sessionMetadataCollectionEnabled = true;
         approovTokenHeader = APPROOV_TOKEN_HEADER;
@@ -702,11 +697,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
             // load any properties and apply them
             Properties props = loadApproovProps();
             if (props != null) {
-                // perform a background prefetch if that is requested in the properties
-                String prefetch = props.getProperty("init.prefetch");
-                if ((prefetch != null) && (prefetch.length() != 0) && Boolean.parseBoolean(prefetch))
-                    prefetch();
-
                 // set any alternative token header name and prefix
                 String header = props.getProperty("token.name");
                 if ((header != null) && (header.length() != 0)) {
@@ -1323,10 +1313,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
             } else {
                 log(LOG_INFO, TAG, "initialized without Approov SDK");
             }
-            if (pendingPrefetch) {
-                prefetch();
-                pendingPrefetch = false;
-            }
             promise.resolve(null);
         } catch (IllegalArgumentException e) {
             log(LOG_ERROR, TAG, "initialization failed: " + e.getMessage());
@@ -1442,21 +1428,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Sets a flag indicating if the network interceptor should allow requests when
-     * the Approov token fetch fails
-     * due to a networking issue. If this is set then the request is allowed to
-     * proceed without adding a token,
-     * which means the app can use its own user feedback if the backend cannot be
-     * reached. In this case, we
-     * simply log an info message indicating that this function was called, but it
-     * is no longer used.
-     */
-    @ReactMethod
-    public synchronized void setProceedOnNetworkFail() {
-        log(LOG_WARN, TAG, "setProceedOnNetworkFail has been deprecated and does nothing");
-    }
-
-    /**
      * Sets a flag indicating if the Approov fetch status should be used as the
      * token header value if the actual token fetch fails or returns an empty token.
      *
@@ -1466,17 +1437,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     public synchronized void setUseApproovStatusIfNoToken(boolean shouldUse) {
         log(LOG_DEBUG, TAG, "setUseApproovStatusIfNoToken " + shouldUse);
         setUseApproovStatusIfNoTokenInternal(shouldUse);
-    }
-
-    /**
-     * Determines if requests should proceed on a network fail or not.
-     * 
-     * @return true if requests should proceed after a network fail
-     * @deprecated Always returns false
-     */
-    @Deprecated
-    public synchronized boolean isProceedOnNetworkFail() {
-        return false;
     }
 
     /**
@@ -1847,31 +1807,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Performs a prefetch in the background. The domain "approov.io" is simply used
-     * to initiate the
-     * fetch and does not need to be a valid API for the account. This method can be
-     * used to lower the
-     * effective latency of a subsequent token fetch or secure strings lookup by
-     * starting the operation
-     * earlier so the subsequent fetch should be able to use cached results. If this
-     * is called prior
-     * to the initialization then a pending prefetch is setup to be executed just
-     * after initialization.
-     */
-    @ReactMethod
-    public synchronized void prefetch() {
-        if (isApproovEnabled()) {
-            log(LOG_INFO, TAG, "prefetch initiated");
-            Approov.fetchApproovToken(new PrefetchHandler(), "approov.io");
-        } else if (isInitialized) {
-            log(LOG_INFO, TAG, "prefetch bypassed because Approov is disabled");
-        } else {
-            log(LOG_INFO, TAG, "prefetch pending");
-            pendingPrefetch = true;
-        }
-    }
-
-    /**
      * Gets the signature for the given message. This uses an account specific
      * message signing key.
      *
@@ -1976,23 +1911,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
         } catch (IllegalStateException e) {
             promise.reject("getServerAdjustedCurrentTimeMS", "IllegalState: " + e.getMessage(),
                     getErrorUserInfo(false));
-        }
-    }
-
-    /**
-     * Callback handler for prefetching. We simply log as we don't need the token
-     * itself, as it will be returned as a cached value on a subsequent token fetch.
-     */
-    final class PrefetchHandler implements Approov.TokenFetchCallback {
-        @Override
-        public void approovCallback(Approov.TokenFetchResult result) {
-            if ((result.getStatus() == Approov.TokenFetchStatus.SUCCESS) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_URL) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL)) {
-                log(LOG_INFO, TAG, "prefetch success");
-            } else {
-                log(LOG_INFO, TAG, "prefetch failure: " + result.getStatus().toString());
-            }
         }
     }
 

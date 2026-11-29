@@ -98,11 +98,10 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 - (ApproovTrustDecision)verifyPins:(SecTrustRef _Nonnull)serverTrust
                            forHost:(NSString * _Nonnull)host;
 
-/// Returns the current state of proceed on network fail.
+/// Returns whether the fetch status is used as the token header value if the
+/// token is empty.
 ///
-/// @return YES if proceed on network fail is enabled
-// + (BOOL)sharedProceedOnNetworkFailure;
-
+/// @return YES if the status is used as the token header value
 + (BOOL)sharedUseApproovStatusIfNoToken;
 
 /// Returns the current token header.

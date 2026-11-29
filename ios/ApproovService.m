@@ -1390,6 +1390,22 @@ static NSString *ApproovStatusName(ApproovTokenFetchStatus status) {
 }
 
 /**
+ * Gets the ARC and the rejection reasons of a fetch result for a log line, each one
+ * only if the SDK gives it. Neither one is a secure string value.
+ *
+ * @param result is the fetch result
+ * @return the text to add to the log line, or an empty string
+ */
+static NSString *ApproovFetchDiagnostics(ApproovTokenFetchResult *result) {
+  NSMutableString *diagnostics = [NSMutableString string];
+  if (result.ARC.length > 0)
+    [diagnostics appendFormat:@", ARC %@", result.ARC];
+  if (result.rejectionReasons.length > 0)
+    [diagnostics appendFormat:@", rejection reasons %@", result.rejectionReasons];
+  return diagnostics;
+}
+
+/**
  * Gets a host as pins are looked up: lower case, with no trailing dot.
  *
  * @param host is the host
@@ -1856,8 +1872,9 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
               forHTTPHeaderField:header];
       } else if ((status != ApproovTokenFetchStatusSuccess) &&
                  (status != ApproovTokenFetchStatusUnknownKey)) {
-        ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@, "
-                    @"status sent in its place", header, ApproovStatusName(status));
+        ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@%@, "
+                    @"status sent in its place", header, ApproovStatusName(status),
+                    ApproovFetchDiagnostics(result));
         [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, ApproovStatusName(status)]
               forHTTPHeaderField:header];
       } else {
@@ -1920,7 +1937,8 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       } else if ((status != ApproovTokenFetchStatusSuccess) &&
                  (status != ApproovTokenFetchStatusUnknownKey)) {
         ApproovLogD(@"secure string not substituted in query parameter %@: secure string fetch "
-                    @"status %@, status sent in its place", key, ApproovStatusName(status));
+                    @"status %@%@, status sent in its place", key, ApproovStatusName(status),
+                    ApproovFetchDiagnostics(result));
         replacement = ApproovStatusName(status);
       } else {
         ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key,

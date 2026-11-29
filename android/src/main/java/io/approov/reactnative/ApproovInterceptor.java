@@ -358,7 +358,8 @@ public class ApproovInterceptor implements Interceptor {
                 } else if (failureStatus != null) {
                     // the failure status replaces the placeholder, after any required prefix
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
-                            + header + ": secure string fetch status " + failureStatus + ", status sent in its place");
+                            + header + ": secure string fetch status " + failureStatus
+                            + fetchDiagnostics(approovResults) + ", status sent in its place");
                     request = request.newBuilder().header(header, prefix + failureStatus).build();
                 } else {
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
@@ -415,7 +416,7 @@ public class ApproovInterceptor implements Interceptor {
                     // the failure status replaces the placeholder
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
                             + "parameter " + queryKey + ": secure string fetch status " + failureStatus
-                            + ", status sent in its place");
+                            + fetchDiagnostics(approovResults) + ", status sent in its place");
                     currentURL = new StringBuilder(currentURL).replace(matcher.start(1),
                             matcher.end(1), failureStatus).toString();
                     request = request.newBuilder().url(currentURL).build();
@@ -496,6 +497,24 @@ public class ApproovInterceptor implements Interceptor {
         if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNKNOWN_KEY))
             return null;
         return status.name();
+    }
+
+    /**
+     * Gets the ARC and the rejection reasons of a fetch result for a log line, each one only if the
+     * SDK gives it. Neither one is a secure string value.
+     *
+     * @param approovResults the fetch result
+     * @return the text to add to the log line, or an empty string
+     */
+    private static String fetchDiagnostics(Approov.TokenFetchResult approovResults) {
+        StringBuilder diagnostics = new StringBuilder();
+        String arc = approovResults.getARC();
+        if ((arc != null) && !arc.isEmpty())
+            diagnostics.append(", ARC ").append(arc);
+        String rejectionReasons = approovResults.getRejectionReasons();
+        if ((rejectionReasons != null) && !rejectionReasons.isEmpty())
+            diagnostics.append(", rejection reasons ").append(rejectionReasons);
+        return diagnostics.toString();
     }
 
     /**

@@ -217,6 +217,30 @@ public class ApproovInterceptor implements Interceptor {
         String undelivered = undeliveredReason(request.url(), approovResults.getStatus());
         boolean undeliveredWarns = isConfigurationReason(request.url(), approovResults.getStatus());
 
+        // a failure status says nothing about the host, so a host that is not an Approov API domain
+        // is treated like UNKNOWN_URL and the request is sent untouched; the mutator is still called
+        // so that an app's own mutator may abort it, while the standard decisions never do
+        Approov.TokenFetchStatus tokenStatus = approovResults.getStatus();
+        boolean failure = (tokenStatus != Approov.TokenFetchStatus.SUCCESS)
+                && (tokenStatus != Approov.TokenFetchStatus.UNPROTECTED_URL)
+                && (tokenStatus != Approov.TokenFetchStatus.UNKNOWN_URL);
+        if (failure && !ApproovService.isApproovApiHost(host)) {
+            Approov.TokenFetchResult tokenResults = approovResults;
+            try {
+                Boolean decision = ApproovService.callMutator(
+                        () -> mutator.handleInterceptorFetchTokenResult(approovService, tokenResults, url), true);
+                if (decision == null)
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch abort ignored for " + host
+                            + ", not an Approov API domain");
+            } catch (ApproovException e) {
+                throw new IOException(e);
+            }
+            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
+                    + ", not an Approov API domain, forwarded untouched");
+            logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
+            return request;
+        }
+
         // check if the request should proceed based on the token fetch result
         try {
             if (!mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url)) {

@@ -158,6 +158,21 @@ static NSInteger sStubLogLevel = 2;
   }
 }
 
+// Mirrors the real bridge: for a host that is not an Approov API domain only an app's own mutator, here a
+// fetch token handler a test installs, may abort; the standard decisions never do.
+- (BOOL)handleInterceptorFetchTokenResultIgnoringStandardDecisions:(id)result
+                                                               url:(NSString *)url
+                                                      errorPointer:(NSError **)errorPointer {
+  if (gFetchTokenHandler == nil)
+    return YES;
+  NSError *error = nil;
+  if (gFetchTokenHandler(result, url, &error) || (error == nil))
+    return YES;
+  if (errorPointer != NULL)
+    *errorPointer = error;
+  return NO;
+}
+
 - (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
                                            header:(NSString *)header
                                      errorPointer:(NSError **)errorPointer {

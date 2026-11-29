@@ -15,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)handleInterceptorFetchTokenResult:(id)result
                                       url:(NSString *)url
                              errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorFetchTokenResultIgnoringStandardDecisions:(id)result
+                                                               url:(NSString *)url
+                                                      errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
                                            header:(NSString *)header
                                      errorPointer:(NSError *_Nullable *_Nullable)errorPointer;

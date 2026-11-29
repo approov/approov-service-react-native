@@ -1415,6 +1415,61 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
 }
 
 /**
+ * Gets a host as pins are looked up: lower case, with no trailing dot.
+ *
+ * @param host is the host
+ * @return the normalised host
+ */
+static NSString *ApproovNormalisedHost(NSString *host) {
+  NSString *normalised = [host lowercaseString];
+  if ([normalised hasSuffix:@"."])
+    normalised = [normalised substringToIndex:normalised.length - 1];
+  return normalised;
+}
+
+/**
+ * Determines whether a host is an Approov API domain: a key of the SDK pin set
+ * other than the managed trust roots key "*", compared without regard to case or
+ * a trailing dot. While the pins cannot be read no host is an Approov API domain.
+ *
+ * @param host is the request host
+ * @return YES if the host is an Approov API domain, NO otherwise
+ */
+static BOOL ApproovIsApiHost(NSString *host) {
+  NSDictionary<NSString *, NSArray<NSString *> *> *pins = [Approov getPins:@"public-key-sha256"];
+  if (pins == nil)
+    return NO;
+  NSString *wanted = ApproovNormalisedHost(host);
+  for (NSString *domain in pins) {
+    if (![domain isEqualToString:@"*"] && [ApproovNormalisedHost(domain) isEqualToString:wanted])
+      return YES;
+  }
+  return NO;
+}
+
+/**
+ * Gets the result for a request that a mutator aborted with an error: a retry for
+ * an error of type "network", otherwise a failure, with the error description as
+ * the message.
+ *
+ * @param request is the request
+ * @param error is the error from the mutator
+ * @param status is the fetch status, which gives the message if the error has none
+ * @return the result of the interception
+ */
+static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request, NSError *error,
+                                                           ApproovTokenFetchStatus status) {
+  NSString *errorType = [error.userInfo objectForKey:@"type"];
+  ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
+                                        ? ApproovInterceptorActionRetry
+                                        : ApproovInterceptorActionFail;
+  NSString *message = [error localizedDescription];
+  if ((message == nil) || ([message length] == 0))
+    message = [Approov stringFromApproovTokenFetchStatus:status];
+  return [ApproovInterceptorResult createWithRequest:request withAction:action withMessage:message];
+}
+
+/**
  * Logs by name each substitution header and query parameter that a request
  * carries and that keeps the value the app wrote, because the request may not
  * receive secure strings. A value is never logged.
@@ -1627,11 +1682,42 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   // process the token fetch result
   ApproovTokenFetchStatus status = [result status];
 
+  // a failure status says nothing about the host, so a host that is not an
+  // Approov API domain is treated like UNKNOWN_URL and the request is sent
+  // untouched; the mutator is still consulted so that an app's own mutator may
+  // abort it, while the standard decisions never do
+  BOOL isFailure = (status != ApproovTokenFetchStatusSuccess) &&
+                   (status != ApproovTokenFetchStatusUnknownURL) &&
+                   (status != ApproovTokenFetchStatusUnprotectedURL);
+  if (isFailure && !ApproovIsApiHost(host)) {
+    @try {
+      NSError *mutatorError = nil;
+      if (![[ApproovServiceMutatorBridge shared]
+              handleInterceptorFetchTokenResultIgnoringStandardDecisions:result
+                                                                     url:url
+                                                            errorPointer:&mutatorError])
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+    } @catch (NSException *exception) {
+      return [ApproovInterceptorResult
+          createWithRequest:updatedRequest
+                 withAction:ApproovInterceptorActionFail
+                withMessage:exception.reason];
+    }
+    ApproovLogD(@"token fetch for %@: %@, not an Approov API domain, proceeding untouched", host,
+                [Approov stringFromApproovTokenFetchStatus:status]);
+    BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHTTPS ? @"not an Approov API domain" : @"request is not https")
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+  }
+
   // Call the mutator for anything other than success, unknown URL, and
   // unprotected URL - it decides whether to proceed or block the request
-  if ((status != ApproovTokenFetchStatusSuccess) &&
-      (status != ApproovTokenFetchStatusUnknownURL) &&
-      (status != ApproovTokenFetchStatusUnprotectedURL)) {
+  if (isFailure) {
     @try {
       NSError *mutatorError = nil;
       BOOL shouldProceed = [[ApproovServiceMutatorBridge shared]
@@ -1643,20 +1729,8 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
       if (!shouldProceed) {
         // If the mutator provided an explicit error, honor it rather than
         // falling back to default status handling.
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = ApproovInterceptorActionFail;
-          if ([errorType isEqualToString:@"network"]) {
-            action = ApproovInterceptorActionRetry;
-          }
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
-        }
+        if (mutatorError != nil)
+          return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
 
         if (status == ApproovTokenFetchStatusNoNetwork ||
             status == ApproovTokenFetchStatusPoorNetwork ||

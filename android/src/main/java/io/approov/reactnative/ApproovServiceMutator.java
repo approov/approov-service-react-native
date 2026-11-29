@@ -267,8 +267,8 @@ public interface ApproovServiceMutator {
             case NO_NETWORK:
             case POOR_NETWORK:
             case MITM_DETECTED:
-                throw new ApproovNetworkException(status,
-                        "Approov token fetch for " + url + ": " + status.toString());
+                throw ApproovService.standardDecision(new ApproovNetworkException(status,
+                        "Approov token fetch for " + url + ": " + status.toString()));
             case NO_APPROOV_SERVICE:
                 if (service.getUseApproovStatusIfNoToken())
                     return true;
@@ -277,8 +277,8 @@ public interface ApproovServiceMutator {
             case UNPROTECTED_URL: // Continue without token for unprotected URLs
                 return false;
             default:
-                throw new ApproovFetchStatusException(status,
-                        "Approov token fetch for " + url + ": " + status.toString());
+                throw ApproovService.standardDecision(new ApproovFetchStatusException(status,
+                        "Approov token fetch for " + url + ": " + status.toString()));
         }
     }
 

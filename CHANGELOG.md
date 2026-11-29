@@ -12,6 +12,7 @@
 - **Fixed: signed target URI (iOS)**: the signed `@target-uri` leaves out an explicit default port (`:443` for `https`, `:80` for `http`), as on Android.
 - **Fixed: malformed install signature (iOS)**: the service layer sends the request without that signature, and the app continues.
 - **Changed: secure strings only on a protected channel**: the package substitutes secure strings only in an `https` request whose token fetch returns `SUCCESS` or `UNPROTECTED_URL`. In all other requests, the placeholders stay as the app wrote them. This applies to all mutators, also `ALWAYS_PROCEED` and `PROCEED_DEV_CLEARTEXT`.
+- **Changed: hosts not added to Approov**: after a token fetch failure for such a host, the package sends the request unchanged. The standard mutators do not stop this request. A custom mutator can stop it with an exception. Thus, when the first launch has no network, requests to other services continue.
 
 ## [3.5.18] - 2026-10-05
 

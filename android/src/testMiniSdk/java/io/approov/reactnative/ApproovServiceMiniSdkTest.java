@@ -595,7 +595,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovInjectsStatusWhenNoToken() throws Exception {
-        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}");
 
@@ -605,7 +605,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovInjectsStatusWithCustomMutator() throws Exception {
-        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
 
         // Use a custom mutator that allows POOR_NETWORK to proceed
@@ -627,7 +627,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovCanSignProceedingFailureStatusesWhenStatusIsUsedAsToken() throws Exception {
-        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
         RecordingProceedingSigningMutator signer = new RecordingProceedingSigningMutator();
         signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
@@ -869,7 +869,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovProceedsWithoutTokenForNoApproovService() throws Exception {
-        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
+        initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
@@ -879,7 +879,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts() throws Exception {
-        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
+        initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson(
             "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\",\"token\":\"\",\"traceID\":\"\"}}"
         );
@@ -1245,6 +1245,13 @@ public class ApproovServiceMiniSdkTest {
         service = new ApproovService(reactContext);
         resetServiceState();
         awaitResolvedPromise(promise -> service.initialize(validInitialConfig, null, promise));
+    }
+
+    // a scenario protecting the target host and listing it in the SDK pin set with no pins, so
+    // that a token fetch failure for it is handled as one for an Approov API domain
+    private String apiDomainScenario() {
+        return "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
+            + "\"pins\": {\"public-key-sha256\": {\"" + getTargetHost() + "\": []}}";
     }
 
     private String getTargetURL() {

@@ -2905,6 +2905,72 @@ static void TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(void)
   }
 }
 
+// A token fetch failure for a host that is not an Approov API domain sends the request untouched, as for
+// UNKNOWN_URL, whatever the standard decisions would do for an Approov API domain: an offline first launch
+// must not break the requests of an app to its other hosts.
+static void TestFailureOnHostNotAddedSendsRequestUntouched(void) {
+  NSArray<NSString *> *statuses = @[ @"NO_NETWORK", @"MITM_DETECTED", @"NO_APPROOV_SERVICE", @"REJECTED" ];
+  const double masks[] = {-1.0, 0.0};
+  for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+    for (NSString *status in statuses) {
+      ApproovService *service = FreshService();
+      LoadProtectedDomainScenario(nil);
+      InitializeService(service, nil);
+      double mask = masks[i];
+      AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+        [service setServiceMutatorType:mask sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+      });
+      useApproovStatusIfNoToken = YES;
+      [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:
+          [NSString stringWithFormat:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"%@\"}}", status]];
+
+      NSString *url = [UnprotectedURL() stringByAppendingString:@"/other"];
+      NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+      ApproovInterceptorResult *result = [service interceptRequest:request];
+
+      NSString *context = [NSString stringWithFormat:@"mask %g, %@", mask, status];
+      AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                          [context stringByAppendingString:@": a host not added must not be aborted"]);
+      AssertNil([result.request valueForHTTPHeaderField:@"Approov-Token"],
+                [context stringByAppendingString:@": a host not added must not get a token header"]);
+      AssertNil([result.request valueForHTTPHeaderField:@"Approov-TraceID"],
+                [context stringByAppendingString:@": a host not added must not get a trace header"]);
+      AssertEqualObjects(url, result.request.URL.absoluteString,
+                         [context stringByAppendingString:@": a host not added must keep its URL"]);
+      ApproovMutatorBridgeReset();
+    }
+  }
+}
+
+// The mutator is still consulted for a host that is not an Approov API domain, so an app's own mutator may
+// abort the request.
+static void TestAppMutatorMayAbortHostNotAdded(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(nil);
+  InitializeService(service, nil);
+  __block NSString *askedURL = nil;
+  ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
+    (void)result;
+    askedURL = url;
+    if (errorPointer != NULL) {
+      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                          code:1
+                                      userInfo:@{NSLocalizedDescriptionKey : @"app abort"}];
+    }
+    return NO;
+  });
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}"];
+
+  NSString *url = [UnprotectedURL() stringByAppendingString:@"/other"];
+  ApproovInterceptorResult *result =
+      [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]]];
+
+  AssertEqualObjects(url, askedURL, @"The mutator must be consulted for a host not added");
+  AssertEqualIntegers(ApproovInterceptorActionFail, result.action, @"An app's own mutator may abort a host not added");
+  AssertEqualObjects(@"app abort", result.message, @"The abort must carry the app's own error");
+  ApproovMutatorBridgeReset();
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3017,6 +3083,8 @@ int main(void) {
       ^{ TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(); },
       ^{ TestSecureStringsNotSubstitutedOnHTTP(); },
       ^{ TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(); },
+      ^{ TestFailureOnHostNotAddedSendsRequestUntouched(); },
+      ^{ TestAppMutatorMayAbortHostNotAdded(); },
 
     ];
 

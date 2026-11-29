@@ -167,7 +167,10 @@ public class ApproovInterceptorTest {
 
     @Before
     public void setUp() throws Exception {
+        // api.example.com is listed in the SDK pin set with no pins, so that it is an Approov API
+        // domain for token fetch failures
         MiniSdkHarness.loadScenario("\"protectedDomains\": [\"api.example.com\"],"
+                + "\"pins\": {\"public-key-sha256\": {\"api.example.com\": []}},"
                 + "\"initialSecureStrings\": {\"header-secret\": \"live-header-secret\", \"query-secret\": \"live-query-secret\"}");
         ApproovService initialized = MiniSdkHarness.initializedService(MiniSdkHarness.reactContext());
         initialized.setTokenHeader("Approov-Token", "Bearer ");
@@ -274,13 +277,10 @@ public class ApproovInterceptorTest {
         String url = "http://10.0.2.2:8081/symbolicate";
         when(chain.request()).thenReturn(request(url));
 
-        // the mini-SDK answers BAD_URL for a cleartext URL, which stops the request; what matters
-        // here is that the host was not skipped as a development host
-        try {
-            interceptor.intercept(chain);
-        } catch (IOException expected) {
-            // BAD_URL
-        }
+        // the mini-SDK answers BAD_URL for a cleartext URL, and the host is not an Approov API
+        // domain so the request is forwarded; what matters here is that the host was not skipped
+        // as a development host
+        interceptor.intercept(chain);
         sdk.verify(() -> Approov.fetchApproovTokenAndWait(url));
     }
 
@@ -372,6 +372,20 @@ public class ApproovInterceptorTest {
 
         assertTrue(error.getCause() instanceof ApproovNetworkException);
         verify(chain, never()).proceed(any());
+    }
+
+    @Test
+    public void networkFailureForAHostNotInThePinSetIsForwardedUntouched() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://other.example.com/data")
+            .header("X-App", "value")
+            .build();
+        when(chain.request()).thenReturn(request);
+        nextAttestation("fetchApproovToken", "\"status\": \"NO_NETWORK\"");
+
+        Response response = interceptor.intercept(chain);
+
+        assertForwardedUntouched(request, response.request());
     }
 
     @Test

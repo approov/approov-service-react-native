@@ -439,6 +439,65 @@ private func testBridgeRoutesPinningHookToActiveMutator() {
                "The default mutator must keep pinning for every request")
 }
 
+// A custom mutator that aborts every token fetch failure with its own error.
+private struct AbortingMutator: ApproovServiceMutator {
+    func handleInterceptorFetchTokenResult(_ approovResults: ApproovTokenFetchResult,
+                                           url: String) throws -> Bool {
+        if approovResults.status == .success {
+            return true
+        }
+        throw ApproovServiceError.permanentError(message: "app abort")
+    }
+}
+
+// A custom mutator that keeps the standard token decisions, inherited from the protocol.
+private struct InheritingMutator: ApproovServiceMutator {
+}
+
+// A token fetch failure for a host that is not an Approov API domain sends the request untouched. The hook
+// is still consulted, so an app's own mutator may abort, but a standard decision never aborts there.
+private func testBridgeIgnoresStandardDecisionsForHostsNotAdded() {
+    let bridge = ApproovServiceMutatorBridge.shared
+    let url = "https://other.example.com/reply"
+    let failures: [ApproovTokenFetchStatus] = [.noNetwork, .poorNetwork, .mitmDetected, .noApproovService,
+                                               .badURL, .rejected, .internalError, .notInitialized]
+    let standard: [(String, ApproovServiceMutator)] = [
+        ("default", ApproovServiceMutatorDefault.shared),
+        ("empty mask", PolicyMutator(proceedMask: 0)),
+        ("full mask", PolicyMutator(proceedMask: PolicyMutator.ALL_BITS)),
+        ("inherited", InheritingMutator()),
+    ]
+    for (name, mutator) in standard {
+        bridge.serviceMutator = mutator
+        for status in failures {
+            var error: NSError?
+            let proceeds = bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(result(status),
+                                                                                             url: url,
+                                                                                             errorPointer: &error)
+            assertTrue(proceeds, "\(name): \(status) on a host not added must not abort")
+            assertTrue(error == nil, "\(name): \(status) on a host not added must not surface an error")
+        }
+    }
+
+    bridge.serviceMutator = AbortingMutator()
+    var abortError: NSError?
+    let proceeds = bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(result(.noNetwork),
+                                                                                     url: url,
+                                                                                     errorPointer: &abortError)
+    assertFalse(proceeds, "An app's own mutator must be able to abort a request to a host not added")
+    assertTrue(abortError?.localizedDescription.contains("app abort") == true,
+               "The abort must surface the app's own error")
+
+    // the standard decisions still abort on an Approov API domain
+    bridge.resetToDefault()
+    var apiError: NSError?
+    let apiProceeds = bridge.handleInterceptorFetchTokenResult(result(.rejected),
+                                                               url: "https://api.example.com/reply",
+                                                               errorPointer: &apiError)
+    assertFalse(apiProceeds, "The default mutator must still abort REJECTED on an Approov API domain")
+    assertTrue(apiError != nil, "The abort on an Approov API domain must surface an error")
+}
+
 @main
 struct PolicyMutatorTestsRunner {
     static func main() {
@@ -452,6 +511,7 @@ struct PolicyMutatorTestsRunner {
         testSubstitutionHandlersSkipMaskedFailuresAndBlockUnmaskedFailures()
         testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail()
         testBridgeRoutesPinningHookToActiveMutator()
+        testBridgeIgnoresStandardDecisionsForHostsNotAdded()
 
         do {
             try testSignFalseForwardsRequestUnchanged()

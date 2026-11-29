@@ -223,8 +223,8 @@ public extension ApproovServiceMutator {
              .unprotectedURL:
             return false
         default:
-            throw ApproovServiceError.permanentError(message: "Approov token fetch for \(url): " +
-                                              Approov.string(from: status))
+            throw ApproovStandardDecisions.made(.permanentError(message: "Approov token fetch for \(url): " +
+                                                                Approov.string(from: status)))
         }
     }
 
@@ -298,6 +298,60 @@ public extension ApproovServiceMutator where Self == ApproovServiceMutatorDefaul
     // when it points elsewhere; the Self constraint only lets it be written as .DEFAULT
     static var DEFAULT: ApproovServiceMutator {
         return ApproovServiceMutatorDefault.shared
+    }
+}
+
+// ApproovStandardDecisions records the errors the standard decisions throw during one hook call, so that
+// they can be told apart from an error the app's own code threw, also when a custom mutator inherits or
+// calls them. A hook is called synchronously, so the record is kept per thread.
+final class ApproovStandardDecisions {
+    // the thread dictionary key of the record of the current hook call
+    private static let key = "io.approov.reactnative.ApproovStandardDecisions"
+
+    // the decisions made in the hook call
+    private var made: [String] = []
+
+    /**
+     * Runs a hook call with this record as the current one on this thread.
+     *
+     * - Parameters:
+     *   - decisions: the record for the call.
+     *   - call: the hook call.
+     * - Returns: the result of the call.
+     * - Throws: any error the call throws.
+     */
+    static func withCurrent<T>(_ decisions: ApproovStandardDecisions, _ call: () throws -> T) rethrows -> T {
+        let dictionary = Thread.current.threadDictionary
+        let previous = dictionary[key]
+        dictionary[key] = decisions
+        defer { dictionary[key] = previous }
+        return try call()
+    }
+
+    /**
+     * Records an error as a standard decision made in the current hook call. Outside a hook call it is
+     * only returned.
+     *
+     * - Parameter error: the standard decision.
+     * - Returns: the error to be thrown.
+     */
+    static func made(_ error: ApproovServiceError) -> ApproovServiceError {
+        (Thread.current.threadDictionary[key] as? ApproovStandardDecisions)?.made.append(String(reflecting: error))
+        return error
+    }
+
+    /**
+     * Determines whether an error is one of the standard decisions made in this call, with the same case
+     * and values.
+     *
+     * - Parameter error: the error to be checked.
+     * - Returns: true if the error is a standard decision, false otherwise.
+     */
+    func contains(_ error: Error) -> Bool {
+        guard let approovError = error as? ApproovServiceError else {
+            return false
+        }
+        return made.contains(String(reflecting: approovError))
     }
 }
 

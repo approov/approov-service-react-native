@@ -296,7 +296,8 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
                 return false;
             case BLOCK:
             default:
-                throw new ApproovFetchStatusException(status, "PolicyMutator blocked: " + status);
+                throw ApproovService.standardDecision(
+                        new ApproovFetchStatusException(status, "PolicyMutator blocked: " + status));
         }
     }
 

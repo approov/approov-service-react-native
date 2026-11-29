@@ -65,6 +65,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.CookieHandler;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -356,6 +360,95 @@ public class ApproovService extends ReactContextBaseJavaModule {
         } catch (Exception e) {
             promise.reject("setServiceMutatorType", e.getMessage(), e);
         }
+    }
+
+    // a call into the installed service mutator
+    interface MutatorHook<T> {
+        T call() throws ApproovException;
+    }
+
+    // the exceptions raised by the standard request decisions during the mutator hook call in
+    // progress on this thread, or null outside a hook call
+    private static final ThreadLocal<Set<Throwable>> standardDecisions = new ThreadLocal<>();
+
+    /**
+     * Records an exception raised by a standard request decision (the interface defaults of
+     * ApproovServiceMutator and the decisions of PolicyMutator) during the hook call in progress on
+     * this thread, so that callMutator recognizes it whether the installed mutator inherited or
+     * called the decision. Outside a hook call it only returns the exception.
+     *
+     * @param e is the exception the decision raises
+     * @return the exception, to be thrown
+     */
+    static <E extends ApproovException> E standardDecision(E e) {
+        Set<Throwable> made = standardDecisions.get();
+        if (made != null)
+            made.add(e);
+        return e;
+    }
+
+    /**
+     * Calls a hook of the installed service mutator on the request path. An exception raised by a
+     * standard decision may be ignored, in which case null is returned. This is used where the
+     * standard decisions never abort a request but an app's own hook may, such as for a token
+     * fetch failure for a host that is not an Approov API domain.
+     *
+     * @param call is the call into the mutator
+     * @param ignoreStandard is true if an exception raised by a standard decision is to be ignored
+     * @return the result of the hook, or null if an exception raised by a standard decision was ignored
+     * @throws ApproovException if the hook throws one that is not ignored
+     */
+    static <T> T callMutator(MutatorHook<T> call, boolean ignoreStandard) throws ApproovException {
+        Set<Throwable> previous = standardDecisions.get();
+        Set<Throwable> made = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        standardDecisions.set(made);
+        try {
+            return call.call();
+        } catch (ApproovException e) {
+            if (ignoreStandard && made.contains(e))
+                return null;
+            throw e;
+        } finally {
+            if (previous == null)
+                standardDecisions.remove();
+            else
+                standardDecisions.set(previous);
+        }
+    }
+
+    /**
+     * Determines if a host is an Approov API domain, that is a key of the SDK public-key-sha256 pin
+     * set other than the "*" managed trust roots key, compared without regard to case and ignoring
+     * one trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. This only
+     * decides what happens to a request whose token fetch failed, as one to a host that is not
+     * listed is sent untouched unless the app's own mutator aborts it.
+     *
+     * @param host is the request host
+     * @return true if the host is a key of the pin set, false otherwise
+     */
+    static boolean isApproovApiHost(String host) {
+        Map<String, List<String>> pins;
+        try {
+            pins = Approov.getPins("public-key-sha256");
+        } catch (RuntimeException e) {
+            // a pin set that cannot be read lists no host
+            log(LOG_ERROR, TAG, "Approov SDK getPins failed: " + e);
+            return false;
+        }
+        if (pins == null)
+            return false;
+        String wanted = normalizeHost(host);
+        for (String domain : pins.keySet()) {
+            if ((domain != null) && !domain.equals("*") && normalizeHost(domain).equals(wanted))
+                return true;
+        }
+        return false;
+    }
+
+    // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed
+    static String normalizeHost(String host) {
+        String lower = host.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
     /**

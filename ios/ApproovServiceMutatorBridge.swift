@@ -207,6 +207,44 @@ import os.log
         }
     }
 
+    /**
+     * Consults the active mutator about a token fetch failure for a host that is not an Approov API
+     * domain. Such a request is sent untouched, so the decision only matters if the app's own mutator
+     * aborts it: a standard decision (the default mutator or a PolicyMutator, also when a custom mutator
+     * inherits or calls it) never aborts there.
+     *
+     * - Parameters:
+     *   - result: the token fetch result.
+     *   - url: the URL for which the token was requested.
+     *   - errorPointer: receives the error of an abort.
+     * - Returns: true if the request is sent untouched, false if the app's own mutator aborts it.
+     */
+    @objc public func handleInterceptorFetchTokenResultIgnoringStandardDecisions(_ result: Any,
+                                                                               url: String,
+                                                                               errorPointer: NSErrorPointer) -> Bool {
+        guard let fetchResult = result as? ApproovTokenFetchResult else {
+            ApproovServiceMutatorBridge.logError("Invalid result type passed to handleInterceptorFetchTokenResultIgnoringStandardDecisions")
+            return true
+        }
+        let mutator = serviceMutator
+        let decisions = ApproovStandardDecisions()
+        do {
+            _ = try ApproovStandardDecisions.withCurrent(decisions) {
+                try mutator.handleInterceptorFetchTokenResult(fetchResult, url: url)
+            }
+            return true
+        } catch {
+            if decisions.contains(error) {
+                ApproovServiceMutatorBridge.logDebug("handleInterceptorFetchTokenResult: abort ignored, not an Approov API domain")
+                return true
+            }
+            if errorPointer != nil {
+                errorPointer?.pointee = error as NSError
+            }
+            return false
+        }
+    }
+
     @objc public func handleInterceptorHeaderSubstitutionResult(_ result: Any,
                                                                 header: String,
                                                                 errorPointer: NSErrorPointer) -> Bool {

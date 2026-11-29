@@ -1216,19 +1216,25 @@ static void TestFetchWithApproovInjectsStatusWhenNoToken(void) {
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
   NSString *token = HeaderValue(reply, @"Approov-Token");
   
-  AssertEqualObjects(@"no Approov service", token, @"Should inject status when token is missing");
+  AssertEqualObjects(@"NO_APPROOV_SERVICE", token, @"Should inject the status name when token is missing");
 }
 
-static void TestFetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts(void) {
+// NO_APPROOV_SERVICE proceeds with an empty token header and the trace header, even an empty one, as
+// evidence for the backend that Approov processing occurred.
+static void TestNoApproovServiceSendsEmptyTokenAndTraceHeaders(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
   InitializeService(service, nil);
 
   [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\",\"token\":\"\",\"traceID\":\"\"}}"];
 
-  NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
-  AssertNil(HeaderValue(reply, @"Approov-Token"), @"Proceeding without artifacts should omit the token header");
-  AssertNil(HeaderValue(reply, @"Approov-TraceID"), @"Proceeding without artifacts should omit the trace header");
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]];
+  ApproovInterceptorResult *result = [service interceptRequest:request];
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, @"NO_APPROOV_SERVICE should proceed");
+  AssertEqualObjects(@"", [result.request valueForHTTPHeaderField:@"Approov-Token"],
+                     @"NO_APPROOV_SERVICE should send an empty token header");
+  AssertEqualObjects(@"", [result.request valueForHTTPHeaderField:@"Approov-TraceID"],
+                     @"NO_APPROOV_SERVICE should send the trace header, even an empty one");
 }
 
 static void TestFetchWithApproovInjectsStatusWithCustomMutator(void) {
@@ -1252,7 +1258,7 @@ static void TestFetchWithApproovInjectsStatusWithCustomMutator(void) {
   NSDictionary *reply = FetchNetworkReply(service, TargetURL(), @{});
   NSString *token = HeaderValue(reply, @"Approov-Token");
   
-  AssertEqualObjects(@"poor network", token, @"Should inject POOR_NETWORK status when allowed by mutator");
+  AssertEqualObjects(@"POOR_NETWORK", token, @"Should inject the POOR_NETWORK status name when allowed by mutator");
   
   ApproovMutatorBridgeReset();
 }
@@ -1484,8 +1490,8 @@ static void TestInterceptRequestDefaultMutatorFailsClosedOnMitm(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionRetry, result.action,
                       @"Default mutator should fail closed on MITM by blocking the request");
-  AssertEqualObjects(@"MITM detected", result.message,
-                     @"Fail-closed MITM behavior should surface the status");
+  AssertTrue([result.message containsString:@"MITM detected"],
+             @"Fail-closed MITM behavior should surface the status");
 }
 
 static void TestInterceptRequestCanProceedOnMitmWithStatusHeader(void) {
@@ -1509,9 +1515,9 @@ static void TestInterceptRequestCanProceedOnMitmWithStatusHeader(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
                       @"Custom mutator should be able to proceed on MITM");
-  AssertEqualObjects(@"Bearer MITM detected",
+  AssertEqualObjects(@"Bearer MITM_DETECTED",
                      [result.request valueForHTTPHeaderField:@"Approov-Token"],
-                     @"Proceeding failure states should expose the status header");
+                     @"Proceeding failure states should expose the status name in the token header");
   
   ApproovMutatorBridgeReset();
 }
@@ -1528,8 +1534,8 @@ static void TestInterceptRequestRetriesOnNetworkFailure(void) {
 
   AssertEqualIntegers(ApproovInterceptorActionRetry, result.action,
                       @"No-network fetches should recommend retry");
-  AssertEqualObjects(@"no network", result.message,
-                     @"Retry path should expose the network status");
+  AssertTrue([result.message containsString:@"no network"],
+             @"Retry path should expose the network status");
 }
 
 static void TestInterceptRequestDefaultsNoApproovServiceToProceed(void) {
@@ -2659,12 +2665,17 @@ static void RunSyntheticPoorNetworkResponse(BOOL useURLSelector) {
   LoadProtectedDomainScenario(@"\"fetchApproovToken\":[{\"urlRegex\":\"/poor-network$\",\"status\":\"POOR_NETWORK\"}]");
   InitializeService(service, nil);
 
+  // the mutator aborts the request as a network error, which is a retry
   __block NSInteger fetchTokenHandlerCalls = 0;
   ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
     (void)result;
     (void)url;
-    (void)errorPointer;
     fetchTokenHandlerCalls += 1;
+    if (errorPointer != NULL) {
+      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                          code:1
+                                      userInfo:@{NSLocalizedDescriptionKey : @"poor network", @"type" : @"network"}];
+    }
     return NO;
   });
 
@@ -2759,8 +2770,8 @@ static void TestNSURLSessionExposesStatusHeaderWhenTokenMissingAndAllowed(void) 
     lastRequest = gCapturedRequest;
   }
   AssertNotNil(lastRequest, @"The capture protocol should have seen the request");
-  AssertEqualObjects(@"Bearer MITM detected", [lastRequest valueForHTTPHeaderField:@"Approov-Token"],
-                     @"The status header should be on the outgoing request");
+  AssertEqualObjects(@"Bearer MITM_DETECTED", [lastRequest valueForHTTPHeaderField:@"Approov-Token"],
+                     @"The status name header should be on the outgoing request");
   [session finishTasksAndInvalidate];
   ApproovMutatorBridgeReset();
 }
@@ -3066,6 +3077,94 @@ static void TestCustomMutatorMayAbortSecureStringSubstitution(void) {
   ApproovMutatorBridgeReset();
 }
 
+// On a token fetch failure that proceeds, the token header holds the prefix and an empty token with
+// setUseApproovStatusIfNoToken off, or the prefix and the status name with it on, and the trace header is
+// sent whenever the SDK gives a trace ID, even an empty one.
+static void TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(void) {
+  NSArray<NSString *> *statuses = @[ @"NO_NETWORK", @"POOR_NETWORK", @"MITM_DETECTED", @"NO_APPROOV_SERVICE",
+                                     @"BAD_URL", @"NOT_INITIALIZED", @"INTERNAL_ERROR" ];
+  for (NSNumber *useStatus in @[ @NO, @YES ]) {
+    for (NSString *status in statuses) {
+      ApproovService *service = FreshService();
+      LoadProtectedDomainScenario(nil);
+      InitializeService(service, nil);
+      AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+        [service setServiceMutatorType:2047.0 sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+      });
+      [service setTokenHeader:@"Approov-Token" prefix:@"Bearer "];
+      useApproovStatusIfNoToken = useStatus.boolValue;
+      NSString *traceID = [status isEqualToString:@"BAD_URL"] ? @"" : @"trace-1";
+      [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:
+          [NSString stringWithFormat:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"%@\",\"token\":\"\",\"traceID\":\"%@\"}}",
+                                     status, traceID]];
+
+      ApproovInterceptorResult *result =
+          [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+
+      NSString *context = [NSString stringWithFormat:@"%@, option %@", status, useStatus.boolValue ? @"on" : @"off"];
+      NSString *expected = useStatus.boolValue ? [@"Bearer " stringByAppendingString:status] : @"Bearer ";
+      AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                          [context stringByAppendingString:@": ALWAYS_PROCEED must proceed"]);
+      AssertEqualObjects(expected, [result.request valueForHTTPHeaderField:@"Approov-Token"],
+                         [context stringByAppendingString:@": unexpected token header"]);
+      AssertEqualObjects(traceID, [result.request valueForHTTPHeaderField:@"Approov-TraceID"],
+                         [context stringByAppendingString:@": the trace header must carry the SDK trace ID"]);
+      ApproovMutatorBridgeReset();
+    }
+  }
+}
+
+// The default decisions: NO_APPROOV_SERVICE proceeds, a network status aborts as a retry unless
+// setUseApproovStatusIfNoToken is on, then it proceeds with the status name, and any other failure fails.
+static void TestDefaultTokenDecisionsOnFailure(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(nil);
+  InitializeService(service, nil);
+
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}"];
+  ApproovInterceptorResult *result =
+      [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, @"NO_APPROOV_SERVICE must proceed");
+  AssertEqualObjects(@"", [result.request valueForHTTPHeaderField:@"Approov-Token"],
+                     @"NO_APPROOV_SERVICE must send an empty token with the option off");
+
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"BAD_URL\"}}"];
+  result = [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+  AssertEqualIntegers(ApproovInterceptorActionFail, result.action, @"BAD_URL must fail under the default decisions");
+
+  useApproovStatusIfNoToken = YES;
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\"}}"];
+  result = [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                      @"NO_NETWORK must proceed with the option on");
+  AssertEqualObjects(@"NO_NETWORK", [result.request valueForHTTPHeaderField:@"Approov-Token"],
+                     @"NO_NETWORK must send the status name with the option on");
+}
+
+// A mutator that returns NO on a failure status sends the request untouched: no token header and no
+// trace header.
+static void TestMutatorDeclineOnFailureSendsRequestUntouched(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(nil);
+  InitializeService(service, nil);
+  useApproovStatusIfNoToken = YES;
+  ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
+    (void)result;
+    (void)url;
+    (void)errorPointer;
+    return NO;
+  });
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_NETWORK\",\"traceID\":\"trace-1\"}}"];
+
+  ApproovInterceptorResult *result =
+      [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]]];
+
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, @"A declined failure must proceed");
+  AssertNil([result.request valueForHTTPHeaderField:@"Approov-Token"], @"A declined failure must not get a token header");
+  AssertNil([result.request valueForHTTPHeaderField:@"Approov-TraceID"], @"A declined failure must not get a trace header");
+  ApproovMutatorBridgeReset();
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3122,7 +3221,7 @@ int main(void) {
       ^{ TestRemoveSubstitutionQueryParamRevertsBehavior(); },
       ^{ TestRemoveExclusionURLRegexRevertsBehavior(); },
       ^{ TestFetchWithApproovInjectsStatusWhenNoToken(); },
-      ^{ TestFetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts(); },
+      ^{ TestNoApproovServiceSendsEmptyTokenAndTraceHeaders(); },
       ^{ TestFetchWithApproovInjectsStatusWithCustomMutator(); },
       ^{ TestSetDataHashInTokenDirect(); },
       ^{ TestSetDataHashInTokenEmptyClearsPayClaim(); },
@@ -3184,6 +3283,9 @@ int main(void) {
       ^{ TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(); },
       ^{ TestSecureStringFailureSendsStatusName(); },
       ^{ TestCustomMutatorMayAbortSecureStringSubstitution(); },
+      ^{ TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(); },
+      ^{ TestDefaultTokenDecisionsOnFailure(); },
+      ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },
 
     ];
 

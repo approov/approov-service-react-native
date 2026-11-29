@@ -868,25 +868,26 @@ public class ApproovServiceMiniSdkTest {
     }
 
     @Test
-    public void fetchWithApproovProceedsWithoutTokenForNoApproovService() throws Exception {
+    public void fetchWithApproovProceedsWithAnEmptyTokenForNoApproovService() throws Exception {
         initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
-        assertNull(getHeader(reply, "Approov-Token"));
-        assertNull(getHeader(reply, "Approov-TraceID"));
+        // NO_APPROOV_SERVICE proceeds with an empty token header and the trace ID of the failure
+        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertNotNull(getHeader(reply, "Approov-TraceID"));
     }
 
     @Test
-    public void fetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts() throws Exception {
+    public void fetchWithApproovSendsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts() throws Exception {
         initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson(
             "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\",\"token\":\"\",\"traceID\":\"\"}}"
         );
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
-        assertNull(getHeader(reply, "Approov-Token"));
-        assertNull(getHeader(reply, "Approov-TraceID"));
+        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertEquals("", getHeader(reply, "Approov-TraceID"));
     }
 
     @Test

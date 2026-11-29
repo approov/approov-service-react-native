@@ -37,10 +37,12 @@ import java.util.regex.Matcher;
 public interface ApproovServiceMutator {
     /**
      * Decisions that abort a request on most token fetch failures, which are the interface defaults.
-     * SUCCESS adds the Approov token. UNKNOWN_URL and UNPROTECTED_URL forward the request with no Approov
-     * token. NO_APPROOV_SERVICE forwards the request with no Approov token, or with the status in the
-     * token header if setUseApproovStatusIfNoToken is set. Every other token fetch status throws an
-     * ApproovException subclass. Requests are not signed.
+     * SUCCESS adds the Approov token. UNKNOWN_URL and UNPROTECTED_URL add no Approov headers.
+     * NO_APPROOV_SERVICE proceeds with the token header holding an empty token, or the status if
+     * setUseApproovStatusIfNoToken is set. NO_NETWORK, POOR_NETWORK and MITM_DETECTED throw an
+     * ApproovNetworkException, or proceed with the status in the token header if
+     * setUseApproovStatusIfNoToken is set. Every other token fetch status throws an
+     * ApproovFetchStatusException. Requests are not signed.
      */
     public static final ApproovServiceMutator CLOSE_FAILURE = new ApproovServiceMutator() {
         @Override
@@ -51,7 +53,9 @@ public interface ApproovServiceMutator {
 
     /**
      * Decisions that never abort a request in the interceptor. Every token fetch status except
-     * UNKNOWN_URL and UNPROTECTED_URL proceeds, and a secure string is only substituted on SUCCESS,
+     * UNKNOWN_URL and UNPROTECTED_URL proceeds with the token header (holding the token on SUCCESS,
+     * otherwise an empty token or the status) and any trace header, and a secure string is only
+     * substituted on SUCCESS,
      * any other status being written in place of the placeholder.
      * These are the decisions of the full proceed mask (PolicyMutator.ALL_BITS). Requests are not
      * signed.
@@ -237,8 +241,11 @@ public interface ApproovServiceMutator {
      * @param service        the ApproovService instance
      * @param approovResults the TokenFetchResult from Approov
      * @param url            the URL string for which the token was requested
-     * @return true if processing should continue, false if request should proceed
-     *         even though no token was obtained from the fetch
+     * @return true if processing should continue with the Approov token header (holding an empty
+     *         token or the status after a failed fetch) and any trace header, false if the request
+     *         should proceed with no Approov headers; on a failure status false sends the request
+     *         untouched, on SUCCESS and UNPROTECTED_URL the secure strings are substituted either
+     *         way, and an UNKNOWN_URL request is always sent untouched
      * @throws ApproovException The implementation can either return to indicate the
      *                          action described above or throw an ApproovException
      *                          encoding the cause of the failure
@@ -250,18 +257,22 @@ public interface ApproovServiceMutator {
         Approov.TokenFetchStatus status = approovResults.getStatus();
         switch (status) {
             case SUCCESS:
+            case NO_APPROOV_SERVICE:
+                // NO_APPROOV_SERVICE proceeds with an empty token header (or the status) and any
+                // trace ID, as evidence that Approov processing occurred
                 return true;
             case NO_NETWORK:
             case POOR_NETWORK:
             case MITM_DETECTED:
-                throw ApproovService.standardDecision(new ApproovNetworkException(status,
-                        "Approov token fetch for " + url + ": " + status.toString()));
-            case NO_APPROOV_SERVICE:
+                // a network failure proceeds if the status is to be sent in the token header instead
                 if (service.getUseApproovStatusIfNoToken())
                     return true;
-                return false;
+                throw ApproovService.standardDecision(new ApproovNetworkException(status,
+                        "Approov token fetch for " + url + ": " + status.toString()));
             case UNKNOWN_URL:
-            case UNPROTECTED_URL: // Continue without token for unprotected URLs
+            case UNPROTECTED_URL:
+                // no Approov headers, as an UNKNOWN_URL host is not added to Approov and an
+                // UNPROTECTED_URL host is a secrets-only API that needs no token
                 return false;
             default:
                 throw ApproovService.standardDecision(new ApproovFetchStatusException(status,

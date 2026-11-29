@@ -128,17 +128,30 @@ static NSInteger sStubLogLevel = 2;
       return NO;
     }
   }
+  // the default decisions, mirroring ApproovServiceMutatorDefault
   switch (fetchResult.status) {
   case ApproovTokenFetchStatusSuccess:
+  case ApproovTokenFetchStatusNoApproovService:
     return YES;
+  case ApproovTokenFetchStatusUnknownURL:
+  case ApproovTokenFetchStatusUnprotectedURL:
+    return NO;
   case ApproovTokenFetchStatusNoNetwork:
   case ApproovTokenFetchStatusPoorNetwork:
   case ApproovTokenFetchStatusMITMDetected:
-    return NO;
-  case ApproovTokenFetchStatusNoApproovService:
-    return [ApproovService sharedUseApproovStatusIfNoToken];
-  case ApproovTokenFetchStatusUnknownURL:
-  case ApproovTokenFetchStatusUnprotectedURL:
+    // a network failure proceeds if the status is to be sent in the token header instead
+    if ([ApproovService sharedUseApproovStatusIfNoToken])
+      return YES;
+    if (errorPointer != NULL) {
+      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                          code:1
+                                      userInfo:@{
+                                        NSLocalizedDescriptionKey :
+                                            [NSString stringWithFormat:@"Approov networking error: Approov token fetch for %@: %@",
+                                                url, [Approov stringFromApproovTokenFetchStatus:fetchResult.status]],
+                                        @"type" : @"network"
+                                      }];
+    }
     return NO;
   default:
     if (errorPointer != NULL) {
@@ -146,12 +159,9 @@ static NSInteger sStubLogLevel = 2;
                                           code:1
                                       userInfo:@{
                                         NSLocalizedDescriptionKey :
-                                            [NSString stringWithFormat:
-                                                          @"Approov token fetch "
-                                                          @"for %@: %@",
-                                                          url,
-                                                          [Approov stringFromApproovTokenFetchStatus:
-                                                                       fetchResult.status]]
+                                            [NSString stringWithFormat:@"Approov permanent error: Approov token fetch for %@: %@",
+                                                url, [Approov stringFromApproovTokenFetchStatus:fetchResult.status]],
+                                        @"type" : @"general"
                                       }];
     }
     return NO;
@@ -202,7 +212,7 @@ static NSInteger sStubLogLevel = 2;
 // Recording stubs matching the Swift bridge helpers added for setServiceMutatorType.
 // An installed policy also makes the PolicyMutator decisions above, so the ObjC suites
 // exercise the same decision table as the Swift suite. The ObjC suites also need
-// to observe whether ApproovService.m *calls* these helpers — in particular that a
+// to observe whether ApproovService.m *calls* these helpers, in particular that a
 // config-change re-initialization triggers the mutator reset. Swallowing the calls
 // silently would leave that integration point untested.
 - (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign useAccountSigning:(BOOL)useAccountSigning {

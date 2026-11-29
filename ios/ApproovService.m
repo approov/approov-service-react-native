@@ -1734,10 +1734,47 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
                 withMessage:exception.reason];
     }
     ApproovLogD(@"token fetch for %@: %@, not an Approov API domain, proceeding untouched", host,
-                [Approov stringFromApproovTokenFetchStatus:status]);
-    BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+                ApproovStatusName(status));
+    BOOL isHostHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
     [self logPlaceholdersLeftIn:request
-                         reason:(isHTTPS ? @"not an Approov API domain" : @"request is not https")
+                         reason:(isHostHTTPS ? @"not an Approov API domain" : @"request is not https")
+                           warn:(!isHostHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+  }
+
+  // the mutator decides whether the request proceeds with the Approov headers its
+  // status allows, proceeds with none, or is aborted
+  BOOL proceedWithHeaders = NO;
+  @try {
+    NSError *mutatorError = nil;
+    proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
+        handleInterceptorFetchTokenResult:result
+                                      url:url
+                             errorPointer:&mutatorError];
+    if (!proceedWithHeaders && (mutatorError != nil))
+      return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+  } @catch (NSException *exception) {
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionFail
+              withMessage:exception.reason];
+  }
+
+  // a host not added to Approov has nothing added or substituted, whatever the
+  // mutator decided, and the mutator may send a request with a failure status
+  // untouched, so it also carries no secure strings
+  BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+  if ((status == ApproovTokenFetchStatusUnknownURL) || (isFailure && !proceedWithHeaders)) {
+    if (isFailure)
+      ApproovLogD(@"token fetch for %@: %@, proceeding with no Approov header", host,
+                  ApproovStatusName(status));
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHTTPS ? [NSString stringWithFormat:@"token fetch status %@",
+                                                                      ApproovStatusName(status)]
+                                         : @"request is not https")
                            warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
@@ -1745,117 +1782,45 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
               withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
   }
 
-  // Call the mutator for anything other than success, unknown URL, and
-  // unprotected URL - it decides whether to proceed or block the request
-  if (isFailure) {
-    @try {
-      NSError *mutatorError = nil;
-      BOOL shouldProceed = [[ApproovServiceMutatorBridge shared]
-          handleInterceptorFetchTokenResult:result
-                                        url:url
-                               errorPointer:&mutatorError];
-
-      // If mutator returned false, block the request as appropriate
-      if (!shouldProceed) {
-        // If the mutator provided an explicit error, honor it rather than
-        // falling back to default status handling.
-        if (mutatorError != nil)
-          return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
-
-        if (status == ApproovTokenFetchStatusNoNetwork ||
-            status == ApproovTokenFetchStatusPoorNetwork ||
-            status == ApproovTokenFetchStatusMITMDetected) {
-          return [ApproovInterceptorResult
-              createWithRequest:updatedRequest
-                     withAction:ApproovInterceptorActionRetry
-                    withMessage:[Approov
-                                    stringFromApproovTokenFetchStatus:status]];
-        } else if (status == ApproovTokenFetchStatusNoApproovService) {
-          // Default behavior for NO_APPROOV_SERVICE is to proceed without an
-          // Approov token unless a custom mutator chooses otherwise.
-          // We fall through to allow status injection if enabled.
-        } else {
-          return [ApproovInterceptorResult
-              createWithRequest:updatedRequest
-                     withAction:ApproovInterceptorActionFail
-                    withMessage:[Approov
-                                    stringFromApproovTokenFetchStatus:status]];
-        }
-      }
-      // If shouldProceed is YES, we fall through below to add headers
-    } @catch (NSException *exception) {
-      return [ApproovInterceptorResult
-          createWithRequest:updatedRequest
-                 withAction:ApproovInterceptorActionFail
-                withMessage:exception.reason];
-    }
-  }
-
-  if (status == ApproovTokenFetchStatusSuccess) {
-    // add the Approov token to the required header
-    if ((result.token != nil && result.token.length > 0) ||
-        useApproovStatusIfNoToken) {
-      NSString *tokenHeader;
-      @synchronized(configLock) {
-        tokenHeader = approovTokenHeader;
-      }
-      NSString *tokenPrefix;
-      @synchronized(configLock) {
-        tokenPrefix = approovTokenPrefix;
-      }
-      NSString *value = @"";
-      if (useApproovStatusIfNoToken &&
-          (!result.token || result.token.length == 0)) {
-        value = [NSString
-            stringWithFormat:@"%@%@", tokenPrefix,
-                             [Approov
-                                 stringFromApproovTokenFetchStatus:result
-                                                                       .status]];
-      } else {
-        value = [NSString stringWithFormat:@"%@%@", tokenPrefix, [result token]];
-      }
-      [updatedRequest setValue:value forHTTPHeaderField:tokenHeader];
-    }
-
+  // the token and trace headers are added on any request the mutator lets proceed
+  // with them, except a secrets-only one (UNPROTECTED_URL). After a failure status
+  // the token header holds an empty token, or the status name if
+  // useApproovStatusIfNoToken is set, and the trace header is sent whenever the SDK
+  // provides a trace ID, even an empty one, as evidence that Approov processing
+  // occurred
+  if (proceedWithHeaders && (status != ApproovTokenFetchStatusUnprotectedURL)) {
+    NSString *tokenHeader;
+    NSString *tokenPrefix;
     NSString *traceIDHeader;
+    BOOL useStatus = useApproovStatusIfNoToken;
     @synchronized(configLock) {
+      tokenHeader = approovTokenHeader;
+      tokenPrefix = approovTokenPrefix ?: @"";
       traceIDHeader = approovTraceIDHeader;
     }
-    NSString *traceID = [result traceID];
-    if (traceIDHeader != nil && traceID != nil && traceID.length > 0) {
+    NSString *token = result.token ?: @"";
+    if ((token.length == 0) && useStatus)
+      token = ApproovStatusName(status);
+    if (isFailure)
+      ApproovLogD(@"token fetch for %@: %@, %@", host, ApproovStatusName(status),
+                  useStatus ? @"proceeding with the status in the token header"
+                            : @"proceeding with an empty token header");
+    if (tokenHeader.length != 0)
+      [updatedRequest setValue:[tokenPrefix stringByAppendingString:token]
+            forHTTPHeaderField:tokenHeader];
+    NSString *traceID = result.traceID;
+    if ((traceIDHeader.length != 0) && (traceID != nil))
       [updatedRequest setValue:traceID forHTTPHeaderField:traceIDHeader];
-    }
-  } else if ((status != ApproovTokenFetchStatusUnknownURL) &&
-             (status != ApproovTokenFetchStatusUnprotectedURL)) {
-    // We are proceeding (allowed by mutator) with a failure status.
-    // Add the status string to the Approov token header if
-    // useApproovStatusIfNoToken is set, so callers can observe it.
-    ApproovLogD(@"Proceeding with failure status %ld, useApproovStatusIfNoToken=%d", (long)status, useApproovStatusIfNoToken);
-    if (useApproovStatusIfNoToken) {
-      NSString *tokenHeader;
-      @synchronized(configLock) {
-        tokenHeader = approovTokenHeader;
-      }
-      NSString *tokenPrefix;
-      @synchronized(configLock) {
-        tokenPrefix = approovTokenPrefix;
-      }
-      NSString *value = [NSString
-          stringWithFormat:@"%@%@", tokenPrefix,
-                           [Approov stringFromApproovTokenFetchStatus:status]];
-      [updatedRequest setValue:value forHTTPHeaderField:tokenHeader];
-    }
   }
 
   // secure strings are substituted only on a protected channel: an https request to
   // a token-protected API (SUCCESS) or a secrets-only API (UNPROTECTED_URL, a domain
   // added with no Approov token). Any other request keeps every placeholder as the
   // app wrote it, and no further fetch is made for it.
-  BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
   if (((status != ApproovTokenFetchStatusSuccess) &&
        (status != ApproovTokenFetchStatusUnprotectedURL)) || !isHTTPS) {
     NSString *reason = isHTTPS
-        ? [NSString stringWithFormat:@"token fetch status %@", [Approov stringFromApproovTokenFetchStatus:status]]
+        ? [NSString stringWithFormat:@"token fetch status %@", ApproovStatusName(status)]
         : @"request is not https";
     [self logPlaceholdersLeftIn:request
                          reason:reason

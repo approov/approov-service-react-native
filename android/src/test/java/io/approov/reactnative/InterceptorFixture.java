@@ -77,9 +77,18 @@ final class InterceptorFixture implements AutoCloseable {
     // every token fetch returns the given status, with a token only on SUCCESS
     Approov.TokenFetchResult tokenStatus(Approov.TokenFetchStatus status) {
         String token = (status == Approov.TokenFetchStatus.SUCCESS) ? "token" : "";
-        Approov.TokenFetchResult result = result(status, token, null, "trace", "");
+        return tokenResult(result(status, token, null, "trace", ""));
+    }
+
+    // every token fetch returns the given result
+    Approov.TokenFetchResult tokenResult(Approov.TokenFetchResult result) {
         when(service.fetchApproovTokenAndWait(anyString())).thenReturn(result);
         return result;
+    }
+
+    // sets the option to send the status in the token header when there is no token
+    void useStatusIfNoToken(boolean use) {
+        when(service.getUseApproovStatusIfNoToken()).thenReturn(use);
     }
 
     // every secure string fetch returns the given status, with the value only on SUCCESS

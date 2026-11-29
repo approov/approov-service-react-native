@@ -82,7 +82,7 @@ private func headerSubstitutionDecision(_ mutator: PolicyMutator,
 
 // Asserts that the mutator BLOCKS the given status: it must throw
 // ApproovServiceError.permanentError (userInfo type "general"), never return
-// false. Returning false would reach the interceptor's Retry/proceed fallback
+// false. Returning false would send the request with no Approov headers
 // and diverge from Android's hard-fail.
 private func assertBlocks(_ mutator: PolicyMutator,
                           _ status: ApproovTokenFetchStatus,
@@ -198,9 +198,13 @@ private func testStandardMutators() throws {
         fail(".CLOSE_FAILURE must abort a REJECTED token fetch")
     } catch {
     }
-    let noNetworkProceeds = try closeFailure.handleInterceptorFetchTokenResult(result(.noNetwork),
-                                                                               url: "https://api.example.com/reply")
-    assertFalse(noNetworkProceeds, ".CLOSE_FAILURE must keep the default NO_NETWORK decision")
+    do {
+        _ = try closeFailure.handleInterceptorFetchTokenResult(result(.noNetwork), url: "https://api.example.com/reply")
+        fail(".CLOSE_FAILURE must abort a NO_NETWORK token fetch as a network error")
+    } catch ApproovServiceError.networkingError {
+    } catch {
+        fail(".CLOSE_FAILURE must abort NO_NETWORK with a networking error, got \(error)")
+    }
 
     // ALWAYS_PROCEED makes the full mask decisions and does not sign
     let alwaysProceed: ApproovServiceMutator = .ALWAYS_PROCEED
@@ -494,6 +498,50 @@ private func testBridgeIgnoresStandardDecisionsForHostsNotAdded() {
     assertTrue(apiError != nil, "The abort on an Approov API domain must surface an error")
 }
 
+// The default token decisions, with the status-if-no-token option off and on: SUCCESS and
+// NO_APPROOV_SERVICE proceed, UNKNOWN_URL and UNPROTECTED_URL get no Approov headers, a network status
+// aborts as a network error unless the option is on, and every other status aborts as a permanent error.
+private func testDefaultTokenDecisions() {
+    let mutator = ApproovServiceMutatorDefault.shared
+    let url = "https://api.example.com/reply"
+    for useStatus in [false, true] {
+        ApproovServiceStubState.reset()
+        ApproovServiceStubState.useApproovStatusIfNoToken = useStatus
+        for status in ApproovTokenFetchStatus.allCases {
+            let context = "option \(useStatus ? "on" : "off"), \(status)"
+            let network = [ApproovTokenFetchStatus.noNetwork, .poorNetwork, .mitmDetected].contains(status)
+            do {
+                let proceeds = try mutator.handleInterceptorFetchTokenResult(result(status), url: url)
+                switch status {
+                case .success, .noApproovService:
+                    assertTrue(proceeds, "\(context): must proceed with the Approov headers")
+                case .unknownURL, .unprotectedURL:
+                    assertFalse(proceeds, "\(context): must proceed with no Approov headers")
+                default:
+                    assertTrue(network && useStatus && proceeds, "\(context): must abort, returned \(proceeds)")
+                }
+            } catch ApproovServiceError.networkingError {
+                assertTrue(network && !useStatus, "\(context): must not abort as a network error")
+            } catch ApproovServiceError.permanentError {
+                assertTrue(!network && ![.success, .noApproovService, .unknownURL, .unprotectedURL].contains(status),
+                           "\(context): must not abort as a permanent error")
+            } catch {
+                fail("\(context): unexpected error \(error)")
+            }
+        }
+    }
+    ApproovServiceStubState.reset()
+
+    // the bridge gives a network abort the network type, which the interceptor maps to a retry
+    let bridge = ApproovServiceMutatorBridge.shared
+    bridge.resetToDefault()
+    var networkError: NSError?
+    let proceeds = bridge.handleInterceptorFetchTokenResult(result(.mitmDetected), url: url, errorPointer: &networkError)
+    assertFalse(proceeds, "MITM_DETECTED must not proceed through the bridge with the option off")
+    assertTrue(networkError?.userInfo["type"] as? String == "network",
+               "MITM_DETECTED must abort with a network error through the bridge")
+}
+
 @main
 struct PolicyMutatorTestsRunner {
     static func main() {
@@ -508,6 +556,7 @@ struct PolicyMutatorTestsRunner {
         testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail()
         testBridgeRoutesPinningHookToActiveMutator()
         testBridgeIgnoresStandardDecisionsForHostsNotAdded()
+        testDefaultTokenDecisions()
 
         do {
             try testSignFalseForwardsRequestUnchanged()

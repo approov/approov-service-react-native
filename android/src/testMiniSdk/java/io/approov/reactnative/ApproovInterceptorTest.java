@@ -313,7 +313,7 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void successWithEmptyTokenOmitsTokenAndTraceHeaders() throws Exception {
+    public void successWithEmptyTokenSendsThePrefixAndTheEmptyTraceID() throws Exception {
         // the mini-SDK always issues a token on SUCCESS, so the empty result is stubbed
         Approov.TokenFetchResult empty = mock(Approov.TokenFetchResult.class);
         when(empty.getStatus()).thenReturn(Approov.TokenFetchStatus.SUCCESS);
@@ -325,8 +325,9 @@ public class ApproovInterceptorTest {
 
         Response response = interceptor.intercept(chain);
 
-        assertNull(response.request().header("Approov-Token"));
-        assertNull(response.request().header("Approov-TraceID"));
+        // the "Bearer " prefix with an empty token, which OkHttp trims as it sets the header
+        assertEquals("Bearer", response.request().header("Approov-Token"));
+        assertEquals("", response.request().header("Approov-TraceID"));
     }
 
     @Test
@@ -409,13 +410,26 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void noApproovServiceFallsThroughWithoutAddingATokenByDefault() throws Exception {
+    public void noApproovServiceProceedsWithAnEmptyTokenByDefault() throws Exception {
         when(chain.request()).thenReturn(request(API));
         nextAttestation("fetchApproovToken", "\"status\": \"NO_APPROOV_SERVICE\"");
 
         Response response = interceptor.intercept(chain);
 
-        assertFalse(response.request().headers().names().contains("Approov-Token"));
+        // the "Bearer " prefix with an empty token, which OkHttp trims as it sets the header
+        assertEquals("Bearer", response.request().header("Approov-Token"));
+        assertNotNull(response.request().header("Approov-TraceID"));
+    }
+
+    @Test
+    public void networkFailureProceedsWithTheStatusWhenTheOptionIsSet() throws Exception {
+        when(chain.request()).thenReturn(request(API));
+        service.setUseApproovStatusIfNoToken(true);
+        nextAttestation("fetchApproovToken", "\"status\": \"NO_NETWORK\"");
+
+        Response response = interceptor.intercept(chain);
+
+        assertEquals("Bearer NO_NETWORK", response.request().header("Approov-Token"));
     }
 
     @Test

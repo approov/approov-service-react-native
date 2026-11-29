@@ -64,7 +64,14 @@ public protocol ApproovServiceMutator {
 
     /**
      * Decides how to handle the token fetch result from a call to
-     * Approov.fetchTokenAndWait() from within the interceptor.
+     * Approov.fetchTokenAndWait() from within the interceptor. Return true to
+     * proceed with the Approov headers the status allows: on SUCCESS the token and
+     * trace headers, on a failure status the token header with an empty token (or
+     * the status name if setUseApproovStatusIfNoToken is on) and any trace header,
+     * and none on UNKNOWN_URL or UNPROTECTED_URL. Return false to send the request
+     * with no Approov headers, or throw to abort it. For a failure on a host that is
+     * not an Approov API domain the request is sent untouched whatever this
+     * returns, unless the implementation throws its own error.
      */
     func handleInterceptorFetchTokenResult(_ approovResults: ApproovTokenFetchResult,
                                            url: String) throws -> Bool
@@ -217,20 +224,25 @@ public extension ApproovServiceMutator {
                                            url: String) throws -> Bool {
         let status = approovResults.status
         switch status {
-        case .success:
+        case .success,
+             .noApproovService:
+            // NO_APPROOV_SERVICE proceeds with an empty token header (or the status) and any trace ID, as
+            // evidence that Approov processing occurred
             return true
+        case .unknownURL,
+             .unprotectedURL:
+            // no Approov headers, as an UNKNOWN_URL host is not added to Approov and an UNPROTECTED_URL
+            // host is a secrets-only API that needs no token
+            return false
         case .noNetwork,
              .poorNetwork,
              .mitmDetected:
-            return false
-        case .noApproovService:
+            // a network failure proceeds if the status is to be sent in the token header instead
             if ApproovService.sharedUseApproovStatusIfNoToken() {
                 return true
             }
-            return false
-        case .unknownURL,
-             .unprotectedURL:
-            return false
+            throw ApproovStandardDecisions.made(.networkingError(message: "Approov token fetch for \(url): " +
+                                                                 Approov.string(from: status)))
         default:
             throw ApproovStandardDecisions.made(.permanentError(message: "Approov token fetch for \(url): " +
                                                                 Approov.string(from: status)))

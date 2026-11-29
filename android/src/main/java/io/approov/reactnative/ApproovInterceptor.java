@@ -251,7 +251,16 @@ public class ApproovInterceptor implements Interceptor {
         } catch (ApproovException e) {
             throw new IOException(e);
         }
-        if (!proceedWithHeaders && !secretsOnly) {
+        if (tokenStatus == Approov.TokenFetchStatus.UNKNOWN_URL) {
+            // a host not added to Approov has nothing added or substituted, whatever the mutator decided
+            logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
+            return request;
+        }
+        if (failure && !proceedWithHeaders) {
+            // the mutator decided to send the request untouched on a failure status, so it also
+            // carries no secure strings
+            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
+                    + ", proceeding with no Approov header");
             logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
             return request;
         }
@@ -260,30 +269,30 @@ public class ApproovInterceptor implements Interceptor {
         String tokenHeaderKey = approovService.getTokenHeader();
         String tokenBefore = request.header(tokenHeaderKey);
 
-        // we successfully obtained a token so add it to the header for the request
+        // add the token and trace headers on any request the mutator lets proceed with them, where
+        // after a failed fetch the token header holds an empty token or the status, and none on a
+        // secrets-only request or a SUCCESS the mutator declined
         String addedTokenHeader = null;
         String addedTraceIDHeader = null;
-        if (secretsOnly) {
-            // no Approov headers on a secrets-only API
-        } else if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS)
-                && (approovResults.getToken() != null) && !approovResults.getToken().isEmpty()) {
-            addedTokenHeader = approovService.getTokenHeader();
-            request = request.newBuilder()
-                    .header(addedTokenHeader, approovService.getTokenPrefix() + approovResults.getToken())
-                    .build();
-        } else if ((approovResults.getToken() == null || approovResults.getToken().isEmpty())
-                && approovService.getUseApproovStatusIfNoToken()) {
-            addedTokenHeader = approovService.getTokenHeader();
-            request = request.newBuilder()
-                    .header(addedTokenHeader, approovService.getTokenPrefix() + approovResults.getStatus().toString())
-                    .build();
-        }
-
         String traceIDHeader = approovService.getTraceIDHeader();
-        String traceID = approovResults.getTraceID();
-        if (!secretsOnly && (traceIDHeader != null) && (traceID != null) && !traceID.isEmpty()) {
-            addedTraceIDHeader = traceIDHeader;
-            request = request.newBuilder().header(traceIDHeader, traceID).build();
+        if (proceedWithHeaders && !secretsOnly) {
+            if (failure)
+                ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
+                        + (approovService.getUseApproovStatusIfNoToken()
+                        ? ", proceeding with the status in the token header"
+                        : ", proceeding with an empty token header"));
+            addedTokenHeader = tokenHeaderKey;
+            request = request.newBuilder()
+                    .header(addedTokenHeader, buildTokenHeaderValue(approovService, approovResults))
+                    .build();
+
+            // the trace header is sent whenever the SDK provides a value, even an empty one, so
+            // that the backend has evidence that Approov processing occurred
+            String traceID = approovResults.getTraceID();
+            if ((traceIDHeader != null) && (traceID != null)) {
+                addedTraceIDHeader = traceIDHeader;
+                request = request.newBuilder().header(traceIDHeader, traceID).build();
+            }
         }
 
         // log the request mutation result (matches the iOS "task mutation" line); per-request
@@ -416,6 +425,26 @@ public class ApproovInterceptor implements Interceptor {
         }
 
         return request;
+    }
+
+    /**
+     * Builds the value of the Approov token header from a token fetch result: the prefix and the
+     * token, or the prefix and the status name if there is no token and the app set
+     * setUseApproovStatusIfNoToken.
+     *
+     * @param approovService the service holding the token prefix and the option
+     * @param approovResults the token fetch result
+     * @return the value to set on the Approov token header
+     */
+    private static String buildTokenHeaderValue(ApproovService approovService,
+            Approov.TokenFetchResult approovResults) {
+        String token = approovResults.getToken();
+        if ((token == null) || token.isEmpty()) {
+            if (approovService.getUseApproovStatusIfNoToken())
+                return approovService.getTokenPrefix() + approovResults.getStatus().name();
+            return approovService.getTokenPrefix();
+        }
+        return approovService.getTokenPrefix() + token;
     }
 
     /**

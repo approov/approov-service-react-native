@@ -32,9 +32,9 @@ import Foundation
  *
  * `handleInterceptorFetchTokenResult(_:url:)` applies the bitmask policy. Three
  * outcomes are possible per `ApproovTokenFetchStatus`:
- *   - PROCEED — continue interceptor processing (`return true`).
- *   - FORWARD — issue the request unmodified (`return false`).
- *   - BLOCK   — reject the request by throwing `ApproovServiceError.permanentError`.
+ *   - PROCEED: continue interceptor processing (`return true`).
+ *   - FORWARD: issue the request with no Approov headers (`return false`).
+ *   - BLOCK: reject the request by throwing `ApproovServiceError.permanentError`.
  *
  * A non-maskable baseline always applies:
  *   - `.success`         -> PROCEED
@@ -48,7 +48,7 @@ import Foundation
  * A blocked status MUST throw `.permanentError` (userInfo type "general"), which
  * the Objective-C interceptor maps to a hard Fail — the exact analogue of the
  * Android `IOException` hard-fail. Returning `false` for a blocked status would
- * instead reach the interceptor's Retry/proceed fallback and diverge from
+ * instead send the request with no Approov headers and diverge from
  * Android; this is a locked design decision.
  *
  * The canonical bit assignment below is name-based and stable; it is mirrored by

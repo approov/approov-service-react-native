@@ -1054,14 +1054,27 @@ private func testTheDelegatesProcessedRequestRunsFirstAndIsSigned() throws {
     assertTrue(memberNames(signed) == ["install"], "The default factory should add only the install signature")
 }
 
+// describes the token decision of a mutator for a status, including an abort and its kind, so that two
+// mutators can be compared
+private func tokenDecision(_ mutator: ApproovServiceMutator, _ status: ApproovTokenFetchStatus) -> String {
+    do {
+        return String(try mutator.handleInterceptorFetchTokenResult(ApproovTokenFetchResult(status: status),
+                                                                    url: "https://api.example.com/a"))
+    } catch ApproovServiceError.networkingError {
+        return "network abort"
+    } catch ApproovServiceError.permanentError {
+        return "permanent abort"
+    } catch {
+        return "abort \(error)"
+    }
+}
+
 private func testInitStillMakesTheDefaultDecisions() throws {
     let signer = ApproovDefaultMessageSigning()
     assertEqual("ApproovDefaultMessageSigning", String(describing: signer), "The init() description should not change")
     for status in [ApproovTokenFetchStatus.noApproovService, .noNetwork, .unknownURL, .success] {
-        let expected = try ApproovServiceMutatorDefault.shared.handleInterceptorFetchTokenResult(
-            ApproovTokenFetchResult(status: status), url: "https://api.example.com/a")
-        let actual = try signer.handleInterceptorFetchTokenResult(ApproovTokenFetchResult(status: status),
-                                                                  url: "https://api.example.com/a")
+        let expected = tokenDecision(ApproovServiceMutatorDefault.shared, status)
+        let actual = tokenDecision(signer, status)
         assertTrue(actual == expected, "init() should make the default decision for \(status)")
     }
     do {
@@ -1091,9 +1104,8 @@ private func testCombinedMakesTheGivenDecisionsAndSignsBoth() throws {
                "combined() should add the install and the account signature (got \(memberNames(signed)))")
 
     let closeFailure = ApproovDefaultMessageSigning.combined(decisions: .CLOSE_FAILURE)
-    let closeFailureProceeds = try closeFailure.handleInterceptorFetchTokenResult(ApproovTokenFetchResult(status: .noNetwork),
-                                                                                 url: "https://api.example.com/a")
-    assertFalse(closeFailureProceeds, "combined(decisions: .CLOSE_FAILURE) should keep the default NO_NETWORK decision")
+    assertEqual("network abort", tokenDecision(closeFailure, .noNetwork),
+                "combined(decisions: .CLOSE_FAILURE) should keep the default NO_NETWORK decision")
 
     let recording = DecisionRecordingMutator()
     let recorded = try ApproovDefaultMessageSigning.combined(decisions: recording)
@@ -1109,10 +1121,8 @@ private func testCombinedWithoutDecisionsMakesTheDefaultDecisions() throws {
 
     let signer = ApproovDefaultMessageSigning.combined()
     for status in [ApproovTokenFetchStatus.noNetwork, .unknownURL, .noApproovService] {
-        let expected = try ApproovServiceMutatorDefault.shared.handleInterceptorFetchTokenResult(
-            ApproovTokenFetchResult(status: status), url: "https://api.example.com/a")
-        let actual = try signer.handleInterceptorFetchTokenResult(ApproovTokenFetchResult(status: status),
-                                                                  url: "https://api.example.com/a")
+        let expected = tokenDecision(ApproovServiceMutatorDefault.shared, status)
+        let actual = tokenDecision(signer, status)
         assertTrue(actual == expected, "combined() should make the default decision for \(status)")
     }
     do {

@@ -13,6 +13,7 @@
 - **Fixed: malformed install signature (iOS)**: the service layer sends the request without that signature, and the app continues.
 - **Changed: secure strings only on a protected channel**: the package substitutes secure strings only in an `https` request whose token fetch returns `SUCCESS` or `UNPROTECTED_URL`. In all other requests, the placeholders stay as the app wrote them. This applies to all mutators, also `ALWAYS_PROCEED` and `PROCEED_DEV_CLEARTEXT`.
 - **Changed: hosts not added to Approov**: after a token fetch failure for such a host, the package sends the request unchanged. The standard mutators do not stop this request. A custom mutator can stop it with an exception. Thus, when the first launch has no network, requests to other services continue.
+- **Changed: secrets-only APIs**: for a domain added with `approov api -add <domain> -noApproovToken` (`UNPROTECTED_URL`), the package substitutes the secure strings of an `https` request. It adds no token header and no trace ID header.
 
 ## [3.5.18] - 2026-10-05
 

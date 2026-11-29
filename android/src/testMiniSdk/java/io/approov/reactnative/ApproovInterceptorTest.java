@@ -375,6 +375,26 @@ public class ApproovInterceptorTest {
     }
 
     @Test
+    public void secretsOnlyApiGetsSecureStringsWithoutApproovHeaders() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://api.example.com/reply?secret=query-secret")
+            .header("Api-Key", "Bearer header-secret")
+            .build();
+        when(chain.request()).thenReturn(request);
+        service.addSubstitutionHeader("Api-Key", "Bearer ");
+        service.addSubstitutionQueryParam("secret");
+        nextAttestation("fetchApproovToken", "\"status\": \"UNPROTECTED_URL\"");
+
+        Response response = interceptor.intercept(chain);
+
+        Request proceeded = response.request();
+        assertEquals("Bearer live-header-secret", proceeded.header("Api-Key"));
+        assertTrue(proceeded.url().toString().contains("secret=live-query-secret"));
+        assertNull(proceeded.header("Approov-Token"));
+        assertNull(proceeded.header("Approov-TraceID"));
+    }
+
+    @Test
     public void networkFailureForAHostNotInThePinSetIsForwardedUntouched() throws Exception {
         Request request = new Request.Builder()
             .url("https://other.example.com/data")

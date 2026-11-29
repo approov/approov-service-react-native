@@ -328,7 +328,8 @@ The table below covers only the statuses relevant to the network interceptor pat
 | **Success** | Proceed | The request is sent with the `Approov-Token` header populated with the signed JWT. |
 | **No Network / Poor Network / MITM Detected** | Fail (temporary) | `fetch()` rejects with `TypeError: Network request failed`. The request should be retried. |
 | **No Approov Service** | Proceed | The request is sent with an **empty** `Approov-Token` header (or carries the fetch status string if `setUseApproovStatusIfNoToken(true)` is enabled). |
-| **Unknown URL / Unprotected URL** | Proceed (unmodified) | The request is forwarded as-is with **no** `Approov-Token` header added. The URL is not registered under Approov protection. |
+| **Unknown URL** | Proceed (unmodified) | The request is forwarded as-is with **no** `Approov-Token` header added. The URL is not registered under Approov protection. |
+| **Unprotected URL** | Proceed (no token) | The domain was added with `approov api -add <domain> -noApproovToken`. The request is sent with **no** `Approov-Token` header, and its secure strings are substituted. |
 
 > **Note:** `REJECTION` statuses are only relevant to explicit `precheck()` calls, not to the interceptor path.
 
@@ -377,7 +378,7 @@ await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE | RD.BAD_URL);
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: false });
 ```
 
-`ApproovService.ReturnDecision` exposes one bit flag per maskable failure status: `NO_APPROOV_SERVICE`, `BAD_URL`, `MITM_DETECTED`, `NO_NETWORK`, `POOR_NETWORK`, `REJECTED`, `UNKNOWN_KEY`, `INTERNAL_ERROR`, `NO_NETWORK_PERMISSION`, `MISSING_LIB_DEPENDENCY`, and `DISABLED`. Only these **failure** statuses are maskable. `SUCCESS` always proceeds (with the signed token added), and `UNKNOWN_URL` / `UNPROTECTED_URL` always proceed unmodified (forwarded without a token); those three are never maskable and are not exposed as flags.
+`ApproovService.ReturnDecision` exposes one bit flag per maskable failure status: `NO_APPROOV_SERVICE`, `BAD_URL`, `MITM_DETECTED`, `NO_NETWORK`, `POOR_NETWORK`, `REJECTED`, `UNKNOWN_KEY`, `INTERNAL_ERROR`, `NO_NETWORK_PERMISSION`, `MISSING_LIB_DEPENDENCY`, and `DISABLED`. Only these **failure** statuses are maskable. `SUCCESS` always proceeds (with the signed token added), `UNKNOWN_URL` always proceeds unmodified, and `UNPROTECTED_URL` always proceeds without a token, with its secure strings substituted. Those three are never maskable and are not exposed as flags.
 
 > ⚠️ **Security warning.** The mask decides which failures the app will *tolerate*. Putting **`MITM_DETECTED`** or **`REJECTED`** in the mask removes Approov's protection for those cases: the request proceeds **without proof of attestation** (no valid Approov token). Masking `MITM_DETECTED` lets a request the SDK reports as man-in-the-middle intercepted go out anyway; masking `REJECTED` lets a request from an app that failed attestation (tampered, repackaged, or running in a compromised environment) go out anyway. Most apps should use the named presets. Reach for the raw `ReturnDecision` bitmask only deliberately, and **never** ship `MITM_DETECTED` or `REJECTED` in a production mask unless you fully intend to accept that risk.
 

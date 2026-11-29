@@ -2971,6 +2971,41 @@ static void TestAppMutatorMayAbortHostNotAdded(void) {
   ApproovMutatorBridgeReset();
 }
 
+// A secrets-only API (UNPROTECTED_URL, a domain added with no Approov token) gets its secure strings over
+// https, but no token header and no trace header.
+static void TestSecretsOnlyAPIGetsSecureStringsWithoutTokenOrTrace(void) {
+  ApproovService *service = SecureStringPlaceholderService();
+  useApproovStatusIfNoToken = YES;
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNPROTECTED_URL\",\"token\":\"\",\"traceID\":\"trace-1\"}}"];
+
+  NSString *url = [NSString stringWithFormat:@"%@?api_key=query-key", TargetURL()];
+  ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, url);
+
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, @"A secrets-only API request should proceed");
+  AssertEqualObjects(@"header-secret", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                     @"A secrets-only API must get the header secure string");
+  AssertTrue([result.request.URL.absoluteString containsString:@"api_key=query-secret"],
+             @"A secrets-only API must get the query parameter secure string");
+  AssertNil([result.request valueForHTTPHeaderField:@"Approov-Token"],
+            @"A secrets-only API must not get a token header");
+  AssertNil([result.request valueForHTTPHeaderField:@"Approov-TraceID"],
+            @"A secrets-only API must not get a trace header");
+}
+
+// A secrets-only API over http keeps its placeholders.
+static void TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(void) {
+  ApproovService *service = SecureStringPlaceholderService();
+  [MiniSDKAttesterProxyController setNextAttestationDirectiveJSON:@"{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"UNPROTECTED_URL\"}}"];
+
+  NSString *url = [NSString stringWithFormat:@"http://%@/?api_key=query-key", TargetHost()];
+  ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, url);
+
+  AssertEqualObjects(@"header-key", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                     @"A secrets-only API over http must keep the header placeholder");
+  AssertEqualObjects(url, result.request.URL.absoluteString,
+                     @"A secrets-only API over http must keep the query parameter placeholder");
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3085,6 +3120,8 @@ int main(void) {
       ^{ TestSecureStringsNotSubstitutedOnBadURLUnderProceedingMutators(); },
       ^{ TestFailureOnHostNotAddedSendsRequestUntouched(); },
       ^{ TestAppMutatorMayAbortHostNotAdded(); },
+      ^{ TestSecretsOnlyAPIGetsSecureStringsWithoutTokenOrTrace(); },
+      ^{ TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(); },
 
     ];
 

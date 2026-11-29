@@ -1817,11 +1817,13 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
     }
   }
 
-  // secure strings are substituted only on a protected channel: a token fetch that
-  // succeeded for an https URL. Any other request keeps every placeholder as the app
-  // wrote it, and no further fetch is made for it.
+  // secure strings are substituted only on a protected channel: an https request to
+  // a token-protected API (SUCCESS) or a secrets-only API (UNPROTECTED_URL, a domain
+  // added with no Approov token). Any other request keeps every placeholder as the
+  // app wrote it, and no further fetch is made for it.
   BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
-  if ((status != ApproovTokenFetchStatusSuccess) || !isHTTPS) {
+  if (((status != ApproovTokenFetchStatusSuccess) &&
+       (status != ApproovTokenFetchStatusUnprotectedURL)) || !isHTTPS) {
     NSString *reason = isHTTPS
         ? [NSString stringWithFormat:@"token fetch status %@", [Approov stringFromApproovTokenFetchStatus:status]]
         : @"request is not https";

@@ -241,14 +241,19 @@ public class ApproovInterceptor implements Interceptor {
             return request;
         }
 
-        // check if the request should proceed based on the token fetch result
+        // check if the request should proceed based on the token fetch result; a secrets-only API
+        // (UNPROTECTED_URL, a domain added with -noApproovToken) gets its secure strings but no
+        // Approov headers, whatever the mutator decides
+        boolean secretsOnly = (tokenStatus == Approov.TokenFetchStatus.UNPROTECTED_URL);
+        boolean proceedWithHeaders;
         try {
-            if (!mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url)) {
-                logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
-                return request;
-            }
+            proceedWithHeaders = mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url);
         } catch (ApproovException e) {
             throw new IOException(e);
+        }
+        if (!proceedWithHeaders && !secretsOnly) {
+            logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
+            return request;
         }
 
         // capture pre-mutation header state for diagnostics
@@ -258,7 +263,9 @@ public class ApproovInterceptor implements Interceptor {
         // we successfully obtained a token so add it to the header for the request
         String addedTokenHeader = null;
         String addedTraceIDHeader = null;
-        if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS)
+        if (secretsOnly) {
+            // no Approov headers on a secrets-only API
+        } else if ((approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS)
                 && (approovResults.getToken() != null) && !approovResults.getToken().isEmpty()) {
             addedTokenHeader = approovService.getTokenHeader();
             request = request.newBuilder()
@@ -274,7 +281,7 @@ public class ApproovInterceptor implements Interceptor {
 
         String traceIDHeader = approovService.getTraceIDHeader();
         String traceID = approovResults.getTraceID();
-        if ((traceIDHeader != null) && (traceID != null) && !traceID.isEmpty()) {
+        if (!secretsOnly && (traceIDHeader != null) && (traceID != null) && !traceID.isEmpty()) {
             addedTraceIDHeader = traceIDHeader;
             request = request.newBuilder().header(traceIDHeader, traceID).build();
         }

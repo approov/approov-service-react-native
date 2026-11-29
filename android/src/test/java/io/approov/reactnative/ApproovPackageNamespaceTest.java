@@ -41,7 +41,7 @@ import org.junit.Test;
  * then fails R8 with "Type ... is defined multiple times". The helpers are relocated
  * to {@code io.approov.internal.reactnative.util}; this test fails if any class this
  * layer ships falls outside its own namespaces, so the collision cannot come back
- * unnoticed. See approov/core-project-approov#770.
+ * unnoticed.
  */
 public class ApproovPackageNamespaceTest {
 

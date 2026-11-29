@@ -1415,6 +1415,36 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
 }
 
 /**
+ * Gets the name of a fetch status, as the SDK enum names it in upper snake case,
+ * such as "NO_NETWORK". It is the value written in a header or a query parameter
+ * in place of a token or a secure string, never the descriptive text.
+ *
+ * @param status is the fetch status
+ * @return the status name
+ */
+static NSString *ApproovStatusName(ApproovTokenFetchStatus status) {
+  switch (status) {
+  case ApproovTokenFetchStatusSuccess: return @"SUCCESS";
+  case ApproovTokenFetchStatusNoNetwork: return @"NO_NETWORK";
+  case ApproovTokenFetchStatusMITMDetected: return @"MITM_DETECTED";
+  case ApproovTokenFetchStatusPoorNetwork: return @"POOR_NETWORK";
+  case ApproovTokenFetchStatusNoApproovService: return @"NO_APPROOV_SERVICE";
+  case ApproovTokenFetchStatusBadURL: return @"BAD_URL";
+  case ApproovTokenFetchStatusUnknownURL: return @"UNKNOWN_URL";
+  case ApproovTokenFetchStatusUnprotectedURL: return @"UNPROTECTED_URL";
+  case ApproovTokenFetchStatusNotInitialized: return @"NOT_INITIALIZED";
+  case ApproovTokenFetchStatusRejected: return @"REJECTED";
+  case ApproovTokenFetchStatusDisabled: return @"DISABLED";
+  case ApproovTokenFetchStatusUnknownKey: return @"UNKNOWN_KEY";
+  case ApproovTokenFetchStatusBadKey: return @"BAD_KEY";
+  case ApproovTokenFetchStatusBadPayload: return @"BAD_PAYLOAD";
+  case ApproovTokenFetchStatusInternalError: return @"INTERNAL_ERROR";
+  }
+  // a status added by a later SDK
+  return @"UNKNOWN_STATUS";
+}
+
+/**
  * Gets a host as pins are looked up: lower case, with no trailing dot.
  *
  * @param host is the host
@@ -1844,7 +1874,11 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   }
 
   // we now deal with any header substitutions, which may require further
-  // fetches but these should be using cached results
+  // fetches but these should be using cached results. A secure string that cannot
+  // be fetched has its status name written in place of the placeholder, after any
+  // required prefix, as evidence for the backend; UNKNOWN_KEY leaves the value as
+  // the app wrote it, since it is not a secure string key. A value is never logged.
+  ApproovTokenFetchStatus tokenStatus = status;
   for (NSString *header in subsHeaders) {
     NSString *prefix = subsHeaders[header];
     NSString *value = [request valueForHTTPHeaderField:header];
@@ -1855,35 +1889,29 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
           fetchSecureStringAndWait:[value substringFromIndex:prefix.length
       ]:nil];
       status = [result status];
-      ApproovLogD(@"substituting header %@: %@", header,
-                  [Approov stringFromApproovTokenFetchStatus:status]);
+      ApproovLogD(@"substituting header %@: %@", header, ApproovStatusName(status));
       NSError *mutatorError = nil;
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorHeaderSubstitutionResult:result
                                             header:header
                                       errorPointer:&mutatorError];
-      if (!shouldSubstitute) {
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
-                                                ? ApproovInterceptorActionRetry
-                                                : ApproovInterceptorActionFail;
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
-        }
-        continue;
-      }
-
-      if (status == ApproovTokenFetchStatusSuccess) {
+      if (!shouldSubstitute && (mutatorError != nil))
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+      NSString *secureString = result.secureString;
+      if (shouldSubstitute && (secureString.length > 0)) {
         // update the header value with the actual secret
-        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix,
-                                                            result.secureString]
+        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, secureString]
               forHTTPHeaderField:header];
+      } else if ((status != ApproovTokenFetchStatusSuccess) &&
+                 (status != ApproovTokenFetchStatusUnknownKey)) {
+        ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@, "
+                    @"status sent in its place", header, ApproovStatusName(status));
+        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, ApproovStatusName(status)]
+              forHTTPHeaderField:header];
+      } else {
+        ApproovLogD(@"secure string not substituted in header %@: %@, placeholder left", header,
+                    (status == ApproovTokenFetchStatusUnknownKey) ? @"value is not a secure string key"
+                                                                  : @"no secure string");
       }
     }
   }
@@ -1923,35 +1951,40 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       NSString *matchText = [url substringWithRange:[match rangeAtIndex:1]];
       result = [Approov fetchSecureStringAndWait:matchText:nil];
       status = [result status];
-      ApproovLogD(@"substituting query parameter %@: %@", key,
-                  [Approov stringFromApproovTokenFetchStatus:result.status]);
+      ApproovLogD(@"substituting query parameter %@: %@", key, ApproovStatusName(status));
       NSError *mutatorError = nil;
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorQueryParamSubstitutionResult:result
                                                queryKey:key
                                            errorPointer:&mutatorError];
-      if (!shouldSubstitute) {
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
-                                                ? ApproovInterceptorActionRetry
-                                                : ApproovInterceptorActionFail;
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
-        }
-        continue;
+      if (!shouldSubstitute && (mutatorError != nil))
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+      NSString *replacement = nil;
+      NSString *secureString = result.secureString;
+      if (shouldSubstitute && (secureString.length > 0)) {
+        replacement = secureString;
+      } else if ((status != ApproovTokenFetchStatusSuccess) &&
+                 (status != ApproovTokenFetchStatusUnknownKey)) {
+        ApproovLogD(@"secure string not substituted in query parameter %@: secure string fetch "
+                    @"status %@, status sent in its place", key, ApproovStatusName(status));
+        replacement = ApproovStatusName(status);
+      } else {
+        ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key,
+                    (status == ApproovTokenFetchStatusUnknownKey) ? @"value is not a secure string key"
+                                                                  : @"no secure string");
       }
-
-      if (status == ApproovTokenFetchStatusSuccess) {
-        // update the URL with the actual secret
-        url = [url stringByReplacingCharactersInRange:[match rangeAtIndex:1]
-                                           withString:result.secureString];
-        [updatedRequest setURL:[NSURL URLWithString:url]];
+      if (replacement != nil) {
+        // update the URL with the actual secret or the status
+        NSString *candidate = [url stringByReplacingCharactersInRange:[match rangeAtIndex:1]
+                                                           withString:replacement];
+        NSURL *candidateURL = [NSURL URLWithString:candidate];
+        if (candidateURL == nil) {
+          ApproovLogW(@"secure string not substituted in query parameter %@: value cannot be carried "
+                      @"in the URL, placeholder left", key);
+        } else {
+          url = candidate;
+          [updatedRequest setURL:candidateURL];
+        }
       }
     }
   }
@@ -1960,7 +1993,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   return [ApproovInterceptorResult
       createWithRequest:updatedRequest
              withAction:ApproovInterceptorActionProceed
-            withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+            withMessage:[Approov stringFromApproovTokenFetchStatus:tokenStatus]];
 }
 
 // Subject Public Key Info (SPKI) headers for public keys' type and size. Only

@@ -524,7 +524,7 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void headerSubstitutionNetworkFailureSkipsTheSubstitutionButStillProceeds() throws Exception {
+    public void headerSubstitutionNetworkFailureSendsTheStatusAndProceeds() throws Exception {
         Request request = new Request.Builder()
             .url(API)
             .header("Api-Key", "Bearer header-secret")
@@ -535,7 +535,8 @@ public class ApproovInterceptorTest {
 
         Response response = interceptor.intercept(chain);
 
-        assertEquals("Bearer header-secret", response.request().header("Api-Key"));
+        // the status is written in place of the placeholder, after the prefix
+        assertEquals("Bearer NO_NETWORK", response.request().header("Api-Key"));
         assertMiniSdkToken(response.request().header("Approov-Token"));
         verify(chain).proceed(any());
     }
@@ -606,14 +607,15 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void queryParameterRejectionStopsTheRequest() throws Exception {
+    public void queryParameterRejectionSendsTheStatusAndProceeds() throws Exception {
         when(chain.request()).thenReturn(request("https://api.example.com/data?secret=query-secret"));
         service.addSubstitutionQueryParam("secret");
         nextAttestation("fetchSecureString", "\"status\": \"REJECTED\"");
 
-        IOException error = assertThrows(IOException.class, () -> interceptor.intercept(chain));
+        Response response = interceptor.intercept(chain);
 
-        assertTrue(error.getCause() instanceof ApproovRejectionException);
-        verify(chain, never()).proceed(any());
+        // the default decision never aborts; the status is written in place of the placeholder
+        assertEquals("https://api.example.com/data?secret=REJECTED", response.request().url().toString());
+        assertMiniSdkToken(response.request().header("Approov-Token"));
     }
 }

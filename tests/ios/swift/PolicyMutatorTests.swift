@@ -179,16 +179,6 @@ private func testPartialMaskBlocksStatusesWithoutABit() {
     let mutator = PolicyMutator(proceedMask: PolicyMutator.ALL_BITS & ~PolicyMutator.BIT_DISABLED)
     for status in [ApproovTokenFetchStatus.notInitialized, .badKey, .badPayload, .disabled] {
         assertBlocks(mutator, status, "partial mask")
-        do {
-            _ = try mutator.handleInterceptorHeaderSubstitutionResult(result(status), header: "Api-Key")
-            fail("partial mask: \(status) header substitution should block")
-        } catch {
-        }
-        do {
-            _ = try mutator.handleInterceptorQueryParamSubstitutionResult(result(status), queryKey: "api_key")
-            fail("partial mask: \(status) query substitution should block")
-        } catch {
-        }
     }
     assertTrue(proceedDecision(mutator, .mitmDetected, "partial mask") == true,
                "A failure status whose bit is set must PROCEED under a partial mask")
@@ -257,22 +247,29 @@ private func testMultipleMaskBitsProceedIndependently() {
     assertBlocks(mutator, .rejected, "multi-bit mask")
 }
 
-private func testSubstitutionHandlersSkipMaskedFailuresAndBlockUnmaskedFailures() {
-    let mutator = PolicyMutator(proceedMask: PolicyMutator.BIT_NO_APPROOV_SERVICE)
-    assertTrue(headerSubstitutionDecision(mutator, .success, "substitution success") == true,
-               "SUCCESS should perform the substitution")
-    assertTrue(headerSubstitutionDecision(mutator, .noApproovService, "masked substitution failure") == false,
-               "Masked NO_APPROOV_SERVICE should skip substitution and proceed")
-
-    do {
-        _ = try mutator.handleInterceptorQueryParamSubstitutionResult(result(.noNetwork),
-                                                                     queryKey: "api_key")
-        fail("Unmasked NO_NETWORK substitution failure should block")
-    } catch let ApproovServiceError.permanentError(message) {
-        assertTrue(message.contains("PolicyMutator blocked query parameter substitution"),
-                   "Unmasked substitution failure should include substitution context")
-    } catch {
-        fail("Unmasked substitution failure should throw permanentError, got \(error)")
+// The standard mutators never abort a request because of a secure string: they substitute on SUCCESS
+// only, under any mask, and the interceptor writes any other status in place of the placeholder.
+private func testStandardSubstitutionNeverAborts() {
+    let mutators: [(String, ApproovServiceMutator)] = [
+        ("default", ApproovServiceMutatorDefault.shared),
+        ("empty mask", PolicyMutator(proceedMask: 0)),
+        ("single bit", PolicyMutator(proceedMask: PolicyMutator.BIT_NO_APPROOV_SERVICE)),
+        ("full mask", PolicyMutator(proceedMask: PolicyMutator.ALL_BITS)),
+    ]
+    for (name, mutator) in mutators {
+        for status in ApproovTokenFetchStatus.allCases {
+            do {
+                let header = try mutator.handleInterceptorHeaderSubstitutionResult(result(status), header: "Api-Key")
+                assertTrue(header == (status == .success),
+                           "\(name): \(status) header substitution must only substitute on SUCCESS")
+                let query = try mutator.handleInterceptorQueryParamSubstitutionResult(result(status),
+                                                                                     queryKey: "api_key")
+                assertTrue(query == (status == .success),
+                           "\(name): \(status) query substitution must only substitute on SUCCESS")
+            } catch {
+                fail("\(name): \(status) secure string decision must never abort, got \(error)")
+            }
+        }
     }
 }
 
@@ -381,8 +378,7 @@ private func testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail() {
     assertTrue(blockError?.userInfo["type"] as? String == "general",
                "A blocked status must be a general error so Objective-C maps it to Fail")
 
-    // Substitution results use the same mask semantics: masked failures skip
-    // substitution, while unmasked failures surface a hard block.
+    // A substitution status never aborts through the bridge: it substitutes on SUCCESS only.
     bridge.setPolicyMutator(PolicyMutator.BIT_NO_APPROOV_SERVICE, sign: true, useAccountSigning: false)
     var substitutionSkipError: NSError?
     let shouldSubstitute = bridge.handleInterceptorHeaderSubstitutionResult(
@@ -390,19 +386,19 @@ private func testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail() {
         header: "Api-Key",
         errorPointer: &substitutionSkipError)
     assertFalse(shouldSubstitute,
-                "NO_APPROOV_SERVICE in the mask should skip header substitution through the bridge")
+                "NO_APPROOV_SERVICE should skip header substitution through the bridge")
     assertTrue(substitutionSkipError == nil,
-               "A masked substitution skip should not surface an error")
+               "A substitution skip should not surface an error")
 
-    var substitutionBlockError: NSError?
-    let blockedSubstitution = bridge.handleInterceptorQueryParamSubstitutionResult(
+    var substitutionNotInMaskError: NSError?
+    let notInMaskSubstitution = bridge.handleInterceptorQueryParamSubstitutionResult(
         result(.badURL),
         queryKey: "api_key",
-        errorPointer: &substitutionBlockError)
-    assertFalse(blockedSubstitution,
-                "BAD_URL not in the mask must not substitute through the bridge")
-    assertTrue(substitutionBlockError?.userInfo["type"] as? String == "general",
-               "A blocked substitution status must be a general error")
+        errorPointer: &substitutionNotInMaskError)
+    assertFalse(notInMaskSubstitution,
+                "BAD_URL must not substitute through the bridge")
+    assertTrue(substitutionNotInMaskError == nil,
+               "A substitution status outside the mask must not abort the request")
 
     // resetToDefault restores the built-in default mutator (unsigned).
     bridge.resetToDefault()
@@ -508,7 +504,7 @@ struct PolicyMutatorTestsRunner {
         testPartialMaskBlocksStatusesWithoutABit()
         testInMaskFailureProceedsOthersBlock()
         testMultipleMaskBitsProceedIndependently()
-        testSubstitutionHandlersSkipMaskedFailuresAndBlockUnmaskedFailures()
+        testStandardSubstitutionNeverAborts()
         testBridgeInstallsPolicyMutatorAndSurfacesBlockAsFail()
         testBridgeRoutesPinningHookToActiveMutator()
         testBridgeIgnoresStandardDecisionsForHostsNotAdded()

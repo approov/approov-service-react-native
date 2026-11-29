@@ -51,7 +51,8 @@ public interface ApproovServiceMutator {
 
     /**
      * Decisions that never abort a request in the interceptor. Every token fetch status except
-     * UNKNOWN_URL and UNPROTECTED_URL proceeds, and a secure string is only substituted on SUCCESS.
+     * UNKNOWN_URL and UNPROTECTED_URL proceeds, and a secure string is only substituted on SUCCESS,
+     * any other status being written in place of the placeholder.
      * These are the decisions of the full proceed mask (PolicyMutator.ALL_BITS). Requests are not
      * signed.
      */
@@ -65,20 +66,6 @@ public interface ApproovServiceMutator {
         public boolean handleInterceptorFetchTokenResult(ApproovService service,
                 Approov.TokenFetchResult approovResults, String url) throws ApproovException {
             return PolicyMutator.fetchTokenResultFor(PolicyMutator.ALL_BITS, approovResults);
-        }
-
-        @Override
-        public boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
-                Approov.TokenFetchResult approovResults, String header) throws ApproovException {
-            return PolicyMutator.substitutionResultFor(PolicyMutator.ALL_BITS, approovResults,
-                    "header substitution for " + header);
-        }
-
-        @Override
-        public boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
-                Approov.TokenFetchResult approovResults, String queryKey) throws ApproovException {
-            return PolicyMutator.substitutionResultFor(PolicyMutator.ALL_BITS, approovResults,
-                    "query parameter substitution for " + queryKey);
         }
     };
 
@@ -287,7 +274,9 @@ public interface ApproovServiceMutator {
      * within the interceptor. The passed fetch result to process is associated with
      * a preceding call to Approov.fetchSecureStringAndWait which passed in the
      * current header value (minus a prefix) as the key. This method is called once
-     * per header being processed for substitution.
+     * per header being processed for substitution. The default substitutes on SUCCESS and never
+     * aborts the request. If the fetch does not return SUCCESS or UNKNOWN_KEY, the status name is
+     * written in place of the placeholder, after any required prefix, whatever this decides.
      *
      * @param service        the ApproovService instance
      * @param approovResults the TokenFetchResult from Approov
@@ -297,29 +286,11 @@ public interface ApproovServiceMutator {
      *                          action described above or throw an ApproovException
      *                          encoding the cause of the failure
      */
-    @SuppressWarnings("deprecation")
     default boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String header)
             throws ApproovException {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        String arc = approovResults.getARC();
-        String rejectionReasons = approovResults.getRejectionReasons();
-        switch (status) {
-            case SUCCESS:
-                return true;
-            case REJECTED:
-                throw new ApproovRejectionException("Header substitution for " + header + ": " + status.toString()
-                        + ": " + arc + " " + rejectionReasons, arc, rejectionReasons);
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                return false;
-            case UNKNOWN_KEY:
-                return false;
-            default:
-                throw new ApproovFetchStatusException(status,
-                        "Header substitution for " + header + ": " + status.toString());
-        }
+        // the request proceeds whatever the status, which is written in place of the placeholder
+        return approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS;
     }
 
     /**
@@ -328,7 +299,9 @@ public interface ApproovServiceMutator {
      * with a preceding call to Approov.fetchSecureStringAndWait which passed in the
      * query value of a matching query key. This method is called once for each
      * matched
-     * query parameter being processed for substitution.
+     * query parameter being processed for substitution. The default substitutes on SUCCESS and
+     * never aborts the request. If the fetch does not return SUCCESS or UNKNOWN_KEY, the status
+     * name is written in place of the placeholder, whatever this decides.
      *
      * @param service        the ApproovService instance
      * @param approovResults the TokenFetchResult from Approov
@@ -338,29 +311,11 @@ public interface ApproovServiceMutator {
      *                          action described above or throw an ApproovException
      *                          encoding the cause of the failure
      */
-    @SuppressWarnings("deprecation")
     default boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults,
             String queryKey) throws ApproovException {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        String arc = approovResults.getARC();
-        String rejectionReasons = approovResults.getRejectionReasons();
-        switch (status) {
-            case SUCCESS:
-                return true;
-            case REJECTED:
-                throw new ApproovRejectionException("Query parameter substitution for " + queryKey + ": "
-                        + status.toString() + ": " + arc + " " + rejectionReasons, arc, rejectionReasons);
-            case NO_NETWORK:
-            case POOR_NETWORK:
-            case MITM_DETECTED:
-                return false;
-            case UNKNOWN_KEY:
-                return false;
-            default:
-                throw new ApproovFetchStatusException(status,
-                        "Query parameter substitution for " + queryKey + ": " + status.toString());
-        }
+        // the request proceeds whatever the status, which is written in place of the placeholder
+        return approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS;
     }
 
     /**

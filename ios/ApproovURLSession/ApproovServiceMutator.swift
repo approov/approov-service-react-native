@@ -71,14 +71,23 @@ public protocol ApproovServiceMutator {
 
     /**
      * Decides how to handle the token fetch result while substituting headers
-     * from within the interceptor.
+     * from within the interceptor. Called only for an https request to a
+     * token-protected or secrets-only API. The default substitutes on SUCCESS
+     * and never aborts. When the header is not substituted, the interceptor
+     * writes the status name after any required prefix in place of the
+     * placeholder, except for UNKNOWN_KEY, which leaves the value as written.
+     * Throw to abort the request.
      */
     func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                    header: String) throws -> Bool
 
     /**
      * Decides how to handle the token fetch result while substituting query params
-     * from within the interceptor.
+     * from within the interceptor. Called only for an https request to a
+     * token-protected or secrets-only API. The default substitutes on SUCCESS
+     * and never aborts. When the parameter is not substituted, the interceptor
+     * writes the status name in place of the placeholder, except for
+     * UNKNOWN_KEY, which leaves the value as written. Throw to abort the request.
      */
     func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                        queryKey: String) throws -> Bool
@@ -230,50 +239,12 @@ public extension ApproovServiceMutator {
 
     func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                    header: String) throws -> Bool {
-        let status = approovResults.status
-        switch status {
-        case .success:
-            return true
-        case .rejected:
-            var reasons: [String] = []
-            reasons = approovResults.rejectionReasons.components(separatedBy: ",")
-            throw ApproovServiceError.rejectionError(message: "Header substitution for \(header): rejected",
-                                              ARC: approovResults.arc,
-                                              rejectionReasons: reasons)
-        case .noNetwork,
-             .poorNetwork,
-             .mitmDetected:
-            return false
-        case .unknownKey:
-            return false
-        default:
-            throw ApproovServiceError.permanentError(message: "Header substitution for \(header): " +
-                                              Approov.string(from: status))
-        }
+        return standardSubstitution(approovResults)
     }
 
     func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                        queryKey: String) throws -> Bool {
-        let status = approovResults.status
-        switch status {
-        case .success:
-            return true
-        case .rejected:
-            var reasons: [String] = []
-            reasons = approovResults.rejectionReasons.components(separatedBy: ",")
-            throw ApproovServiceError.rejectionError(message: "Query parameter substitution for \(queryKey): rejected",
-                                              ARC: approovResults.arc,
-                                              rejectionReasons: reasons)
-        case .noNetwork,
-             .poorNetwork,
-             .mitmDetected:
-            return false
-        case .unknownKey:
-            return false
-        default:
-            throw ApproovServiceError.permanentError(message: "Query parameter substitution for \(queryKey): " +
-                                              Approov.string(from: status))
-        }
+        return standardSubstitution(approovResults)
     }
 
     func handleInterceptorProcessedRequest(_ request: URLRequest,
@@ -284,6 +255,18 @@ public extension ApproovServiceMutator {
     func handlePinningShouldProcessRequest(_ request: URLRequest) -> Bool {
         return true
     }
+}
+
+/**
+ * Decides a secure string substitution for the standard mutators: substitute on SUCCESS only. It never
+ * aborts a request because of a secure string. For any other status the interceptor writes the status
+ * name in place of the placeholder, except for UNKNOWN_KEY, which leaves the value as written.
+ *
+ * - Parameter approovResults: the secure string fetch result.
+ * - Returns: true to substitute, false to skip the substitution.
+ */
+func standardSubstitution(_ approovResults: ApproovTokenFetchResult) -> Bool {
+    return approovResults.status == .success
 }
 
 // the standard mutators are static members constrained to their concrete type, since Swift cannot hold a

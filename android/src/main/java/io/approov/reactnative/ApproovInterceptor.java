@@ -311,18 +311,31 @@ public class ApproovInterceptor implements Interceptor {
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting header: " + header + ", " + approovResults.getStatus().toString());
 
-                // check if the substitution should proceed
+                // check if the substitution should proceed; the request continues unless the mutator
+                // throws, and a decision to substitute with no secure string is treated like a
+                // decision not to substitute
+                boolean substitute;
                 try {
-                    if (!mutator.handleInterceptorHeaderSubstitutionResult(approovService, approovResults, header))
-                        continue;
+                    substitute = mutator.handleInterceptorHeaderSubstitutionResult(approovService, approovResults,
+                            header);
                 } catch (ApproovException e) {
                     throw new IOException(e);
                 }
-
-                // substitute the header
-                if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) {
-                    request = request.newBuilder().header(header, prefix + approovResults.getSecureString()).build();
+                String secureString = secureStringValue(substitute, approovResults);
+                String failureStatus = failureStatusValue(approovResults);
+                if (secureString != null) {
+                    // substitute the header
+                    request = request.newBuilder().header(header, prefix + secureString).build();
                     substitutedHeaders.add(header);
+                } else if (failureStatus != null) {
+                    // the failure status replaces the placeholder, after any required prefix
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
+                            + header + ": secure string fetch status " + failureStatus + ", status sent in its place");
+                    request = request.newBuilder().header(header, prefix + failureStatus).build();
+                } else {
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
+                            + header + ": secure string fetch status " + approovResults.getStatus()
+                            + ", placeholder left");
                 }
             }
         }
@@ -351,21 +364,36 @@ public class ApproovInterceptor implements Interceptor {
                 approovResults = Approov.fetchSecureStringAndWait(queryValue, null);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
 
-                // check if the substitution should proceed
+                // check if the substitution should proceed; the request continues unless the mutator
+                // throws, and a decision to substitute with no secure string is treated like a
+                // decision not to substitute
+                boolean substitute;
                 try {
-                    if (!mutator.handleInterceptorQueryParamSubstitutionResult(approovService, approovResults,
-                            queryKey))
-                        continue;
+                    substitute = mutator.handleInterceptorQueryParamSubstitutionResult(approovService,
+                            approovResults, queryKey);
                 } catch (ApproovException e) {
                     throw new IOException(e);
                 }
-
-                // substitute the query parameter
-                if (approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS) {
+                String secureString = secureStringValue(substitute, approovResults);
+                String failureStatus = failureStatusValue(approovResults);
+                if (secureString != null) {
+                    // substitute the query parameter
                     currentURL = new StringBuilder(currentURL).replace(matcher.start(1),
-                            matcher.end(1), approovResults.getSecureString()).toString();
+                            matcher.end(1), secureString).toString();
                     request = request.newBuilder().url(currentURL).build();
                     substitutedQueryParams.add(queryKey);
+                } else if (failureStatus != null) {
+                    // the failure status replaces the placeholder
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
+                            + "parameter " + queryKey + ": secure string fetch status " + failureStatus
+                            + ", status sent in its place");
+                    currentURL = new StringBuilder(currentURL).replace(matcher.start(1),
+                            matcher.end(1), failureStatus).toString();
+                    request = request.newBuilder().url(currentURL).build();
+                } else {
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
+                            + "parameter " + queryKey + ": secure string fetch status " + approovResults.getStatus()
+                            + ", placeholder left");
                 }
             }
         }
@@ -388,6 +416,37 @@ public class ApproovInterceptor implements Interceptor {
         }
 
         return request;
+    }
+
+    /**
+     * Gets the secure string to substitute for a placeholder: the value of a SUCCESS fetch the
+     * mutator decided to substitute. An empty or missing value is not substituted.
+     *
+     * @param substitute the decision of the substitution hook
+     * @param approovResults the secure string fetch result
+     * @return the secure string, or null if the placeholder is not substituted with one
+     */
+    private static String secureStringValue(boolean substitute, Approov.TokenFetchResult approovResults) {
+        if (!substitute || (approovResults.getStatus() != Approov.TokenFetchStatus.SUCCESS))
+            return null;
+        String secureString = approovResults.getSecureString();
+        return ((secureString == null) || secureString.isEmpty()) ? null : secureString;
+    }
+
+    /**
+     * Gets the value written in place of a placeholder whose secure string fetch failed, which is
+     * the status name, such as "REJECTED". SUCCESS has none, as it substitutes the secure string.
+     * UNKNOWN_KEY has none either: the value is not a secure string key, so it is left as the app
+     * wrote it.
+     *
+     * @param approovResults the secure string fetch result
+     * @return the status to write in place of the placeholder, or null for SUCCESS and UNKNOWN_KEY
+     */
+    private static String failureStatusValue(Approov.TokenFetchResult approovResults) {
+        Approov.TokenFetchStatus status = approovResults.getStatus();
+        if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNKNOWN_KEY))
+            return null;
+        return status.name();
     }
 
     /**

@@ -2812,8 +2812,8 @@ static void TestMainThreadTaskReachesMutatorWithoutToken(void) {
   ApproovMutatorBridgeReset();
 }
 
-// A NO_APPROOV_SERVICE secure string result that the mutator masks leaves the
-// header placeholder in place and does not fail the request.
+// A NO_APPROOV_SERVICE secure string result that the mutator does not substitute
+// writes the status name in place of the header placeholder and does not fail the request.
 static void TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
@@ -2837,9 +2837,9 @@ static void TestInterceptRequestSkipsMaskedNoApproovServiceHeaderSubstitution(vo
   AssertTrue(sawNoApproovService,
              @"Header substitution should consult the mutator for NO_APPROOV_SERVICE");
   AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
-                      @"Masked NO_APPROOV_SERVICE substitution should not fail the request");
-  AssertEqualObjects(@"header-key", [result.request valueForHTTPHeaderField:@"Api-Key"],
-                     @"Masked NO_APPROOV_SERVICE should leave the header placeholder in place");
+                      @"A NO_APPROOV_SERVICE substitution should not fail the request");
+  AssertEqualObjects(@"NO_APPROOV_SERVICE", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                     @"A NO_APPROOV_SERVICE substitution should send the status name in place of the placeholder");
   AssertNotNil([result.request valueForHTTPHeaderField:@"Approov-Token"],
                @"The token fetch should still have succeeded");
   ApproovMutatorBridgeReset();
@@ -3006,6 +3006,66 @@ static void TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(void) {
                      @"A secrets-only API over http must keep the query parameter placeholder");
 }
 
+// A secure string fetch that does not succeed writes its status name in place of the placeholder, after
+// any required prefix, and the request proceeds under the standard decisions of every mutator. UNKNOWN_KEY
+// leaves the value as the app wrote it.
+static void TestSecureStringFailureSendsStatusName(void) {
+  const double masks[] = {-1.0, 0.0, 2047.0};
+  for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+    ApproovService *service = FreshService();
+    LoadProtectedDomainScenario(@"\"fetchSecureString\":[{\"key\":\"header-key\",\"status\":\"NO_NETWORK\"},"
+                                @"{\"key\":\"query-key\",\"status\":\"REJECTED\"},"
+                                @"{\"key\":\"not-a-key\",\"status\":\"UNKNOWN_KEY\"}]");
+    InitializeService(service, nil);
+    double mask = masks[i];
+    AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+      [service setServiceMutatorType:mask sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+    });
+    [service addSubstitutionHeader:@"Authorization" requiredPrefix:@"Bearer "];
+    [service addSubstitutionHeader:@"Other-Key" requiredPrefix:@""];
+    [service addSubstitutionQueryParam:@"api_key"];
+
+    NSString *url = [NSString stringWithFormat:@"%@?api_key=query-key", TargetURL()];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    [request setValue:@"Bearer header-key" forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"not-a-key" forHTTPHeaderField:@"Other-Key"];
+    ApproovInterceptorResult *result = [service interceptRequest:request];
+
+    NSString *context = [NSString stringWithFormat:@"mask %g", mask];
+    AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                        [context stringByAppendingString:@": a secure string failure must not abort the request"]);
+    AssertEqualObjects(@"Bearer NO_NETWORK", [result.request valueForHTTPHeaderField:@"Authorization"],
+                       [context stringByAppendingString:@": the status name must follow the required prefix"]);
+    AssertEqualObjects(@"not-a-key", [result.request valueForHTTPHeaderField:@"Other-Key"],
+                       [context stringByAppendingString:@": UNKNOWN_KEY must leave the value as written"]);
+    AssertTrue([result.request.URL.absoluteString containsString:@"api_key=REJECTED"],
+               [context stringByAppendingString:@": the status name must replace the query parameter placeholder"]);
+    ApproovMutatorBridgeReset();
+  }
+}
+
+// A custom mutator that aborts a secure string substitution with its own error aborts the request.
+static void TestCustomMutatorMayAbortSecureStringSubstitution(void) {
+  ApproovService *service = SecureStringPlaceholderService();
+  ApproovMutatorBridgeSetHeaderSubstitutionHandler(^BOOL(id result, NSString *header, NSError **errorPointer) {
+    (void)result;
+    (void)header;
+    if (errorPointer != NULL) {
+      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                          code:1
+                                      userInfo:@{NSLocalizedDescriptionKey : @"app abort", @"type" : @"general"}];
+    }
+    return NO;
+  });
+
+  ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, TargetURL());
+
+  AssertEqualIntegers(ApproovInterceptorActionFail, result.action,
+                      @"A custom mutator that aborts a substitution must abort the request");
+  AssertEqualObjects(@"app abort", result.message, @"The abort must carry the app's own error");
+  ApproovMutatorBridgeReset();
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3122,6 +3182,8 @@ int main(void) {
       ^{ TestAppMutatorMayAbortHostNotAdded(); },
       ^{ TestSecretsOnlyAPIGetsSecureStringsWithoutTokenOrTrace(); },
       ^{ TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(); },
+      ^{ TestSecureStringFailureSendsStatusName(); },
+      ^{ TestCustomMutatorMayAbortSecureStringSubstitution(); },
 
     ];
 

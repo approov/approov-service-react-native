@@ -180,45 +180,10 @@ static NSInteger sStubLogLevel = 2;
     return gHeaderSubstitutionHandler(result, header, errorPointer);
   }
 
+  // the standard decisions, of the default mutator and of PolicyMutator under any mask, mirroring
+  // standardSubstitution: substitute on SUCCESS only and never abort the request
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
-  if (!gIsDefaultMutator) {
-    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
-    case PolicyMutatorDecisionProceed:
-      return fetchResult.status == ApproovTokenFetchStatusSuccess;
-    case PolicyMutatorDecisionForward:
-      return NO;
-    case PolicyMutatorDecisionBlock:
-      if (errorPointer != NULL)
-        *errorPointer = PolicyMutatorBlockError(@" header substitution", fetchResult.status);
-      return NO;
-    }
-  }
-  switch (fetchResult.status) {
-  case ApproovTokenFetchStatusSuccess:
-    return YES;
-  case ApproovTokenFetchStatusNoNetwork:
-  case ApproovTokenFetchStatusPoorNetwork:
-  case ApproovTokenFetchStatusMITMDetected:
-  case ApproovTokenFetchStatusUnknownKey:
-    return NO;
-  case ApproovTokenFetchStatusRejected:
-  default:
-    if (errorPointer != NULL) {
-      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
-                                          code:1
-                                      userInfo:@{
-                                        NSLocalizedDescriptionKey :
-                                            [NSString stringWithFormat:
-                                                          @"Header substitution for "
-                                                          @"%@: %@",
-                                                          header,
-                                                          [Approov stringFromApproovTokenFetchStatus:
-                                                                       fetchResult.status]],
-                                        @"type" : @"general"
-                                      }];
-    }
-    return NO;
-  }
+  return fetchResult.status == ApproovTokenFetchStatusSuccess;
 }
 
 - (BOOL)handleInterceptorQueryParamSubstitutionResult:(id)result
@@ -228,45 +193,10 @@ static NSInteger sStubLogLevel = 2;
     return gQueryParamSubstitutionHandler(result, queryKey, errorPointer);
   }
 
+  // the standard decisions, of the default mutator and of PolicyMutator under any mask, mirroring
+  // standardSubstitution: substitute on SUCCESS only and never abort the request
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
-  if (!gIsDefaultMutator) {
-    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
-    case PolicyMutatorDecisionProceed:
-      return fetchResult.status == ApproovTokenFetchStatusSuccess;
-    case PolicyMutatorDecisionForward:
-      return NO;
-    case PolicyMutatorDecisionBlock:
-      if (errorPointer != NULL)
-        *errorPointer = PolicyMutatorBlockError(@" query parameter substitution", fetchResult.status);
-      return NO;
-    }
-  }
-  switch (fetchResult.status) {
-  case ApproovTokenFetchStatusSuccess:
-    return YES;
-  case ApproovTokenFetchStatusNoNetwork:
-  case ApproovTokenFetchStatusPoorNetwork:
-  case ApproovTokenFetchStatusMITMDetected:
-  case ApproovTokenFetchStatusUnknownKey:
-    return NO;
-  case ApproovTokenFetchStatusRejected:
-  default:
-    if (errorPointer != NULL) {
-      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
-                                          code:1
-                                      userInfo:@{
-                                        NSLocalizedDescriptionKey :
-                                            [NSString stringWithFormat:
-                                                          @"Query parameter substitution "
-                                                          @"for %@: %@",
-                                                          queryKey,
-                                                          [Approov stringFromApproovTokenFetchStatus:
-                                                                       fetchResult.status]],
-                                        @"type" : @"general"
-                                      }];
-    }
-    return NO;
-  }
+  return fetchResult.status == ApproovTokenFetchStatusSuccess;
 }
 
 // Recording stubs matching the Swift bridge helpers added for setServiceMutatorType.

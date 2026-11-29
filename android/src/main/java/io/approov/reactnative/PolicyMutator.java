@@ -302,50 +302,25 @@ public class PolicyMutator extends ApproovDefaultMessageSigning {
     }
 
     /**
-     * Applies the policy of a proceed mask to an interceptor header or query parameter substitution result.
-     *
-     * @param proceedMask is the bitmask of failure-status bits permitted to PROCEED
-     * @param approovResults is the TokenFetchResult from Approov
-     * @param context is the substitution, used in the exception message
-     * @return true if the substitution should be made, false if it should be skipped
-     * @throws ApproovFetchStatusException if the policy blocks the status
-     */
-    static boolean substitutionResultFor(int proceedMask, Approov.TokenFetchResult approovResults, String context)
-            throws ApproovException {
-        Approov.TokenFetchStatus status = approovResults.getStatus();
-        switch (decideFor(proceedMask, status)) {
-            case PROCEED:
-                return status == Approov.TokenFetchStatus.SUCCESS;
-            case FORWARD:
-                return false;
-            case BLOCK:
-            default:
-                throw new ApproovFetchStatusException(status, "PolicyMutator blocked " + context + ": " + status);
-        }
-    }
-
-    /**
-     * Applies the bitmask policy to interceptor header-substitution results. A
-     * masked failure skips the substitution and lets the request continue without
-     * the secure value; an unmasked failure blocks the request.
+     * Decides an interceptor header substitution result, whatever the mask: the secure string is
+     * substituted on SUCCESS and the request is never aborted. Any other status except
+     * UNKNOWN_KEY is written in place of the placeholder.
      */
     @Override
-    @SuppressWarnings("deprecation")
     public boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String header) throws ApproovException {
-        return substitutionResultFor(proceedMask, approovResults, "header substitution for " + header);
+        return approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS;
     }
 
     /**
-     * Applies the bitmask policy to interceptor query-parameter substitution
-     * results. A masked failure skips the substitution and lets the request
-     * continue without the secure value; an unmasked failure blocks the request.
+     * Decides an interceptor query parameter substitution result, whatever the mask: the secure
+     * string is substituted on SUCCESS and the request is never aborted. Any other status except
+     * UNKNOWN_KEY is written in place of the placeholder.
      */
     @Override
-    @SuppressWarnings("deprecation")
     public boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
             Approov.TokenFetchResult approovResults, String queryKey) throws ApproovException {
-        return substitutionResultFor(proceedMask, approovResults, "query parameter substitution for " + queryKey);
+        return approovResults.getStatus() == Approov.TokenFetchStatus.SUCCESS;
     }
 
     /**

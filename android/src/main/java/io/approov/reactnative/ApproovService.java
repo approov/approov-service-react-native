@@ -297,6 +297,18 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
+     * Gets the service mutator for a request: the one tagged on it when the application
+     * interceptor first processed it, or the active one if it carries none.
+     *
+     * @param request is the request
+     * @return the service mutator for the request (never null)
+     */
+    static ApproovServiceMutator mutatorFor(Request request) {
+        ApproovServiceMutator mutator = request.tag(ApproovServiceMutator.class);
+        return (mutator != null) ? mutator : getServiceMutator();
+    }
+
+    /**
      * Selects the active service mutator from JavaScript.
      *
      * <p>A {@code mask} equal to {@link #MUTATOR_PRESET_DEFAULT} restores the

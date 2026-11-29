@@ -2,9 +2,30 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@interface ApproovMutatorSnapshot : NSObject
+@end
+
 @interface ApproovServiceMutatorBridge : NSObject
 
 + (instancetype)shared;
+- (ApproovMutatorSnapshot *)mutatorSnapshot;
+- (BOOL)processRequest:(NSMutableURLRequest *)request
+           tokenHeader:(NSString *_Nullable)tokenHeader
+         traceIDHeader:(NSString *_Nullable)traceIDHeader
+               mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+          errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorFetchTokenResult:(id)result
+                                      url:(NSString *)url
+                                  mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                             errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
+                                           header:(NSString *)header
+                                          mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                                     errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorQueryParamSubstitutionResult:(id)result
+                                             queryKey:(NSString *)queryKey
+                                              mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                                         errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (void)processRequest:(NSMutableURLRequest *)request
            tokenHeader:(NSString *_Nullable)tokenHeader
          traceIDHeader:(NSString *_Nullable)traceIDHeader;
@@ -17,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
                              errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (BOOL)handleInterceptorFetchTokenResultIgnoringStandardDecisions:(id)result
                                                                url:(NSString *)url
+                                                           mutator:(ApproovMutatorSnapshot *_Nullable)mutator
                                                       errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
                                            header:(NSString *)header

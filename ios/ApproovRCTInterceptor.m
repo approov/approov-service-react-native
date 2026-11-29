@@ -741,6 +741,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
         [[ApproovServiceMutatorBridge shared] processRequest:finalRequest
                                                  tokenHeader:tokenHeader
                                                traceIDHeader:traceIDHeader
+                                                     mutator:result.mutator
                                                 errorPointer:&mutatorError];
     if (!mutatorSucceeded) {
       NSString *message = mutatorError.localizedDescription ?:

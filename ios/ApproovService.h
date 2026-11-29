@@ -24,6 +24,8 @@
 
 #import <React/RCTBridgeModule.h>
 
+@class ApproovMutatorSnapshot;
+
 /// Recommended actions after an interception
 typedef NS_ENUM(NSInteger, ApproovInterceptorAction) {
   ApproovInterceptorActionProceed,
@@ -42,6 +44,10 @@ typedef NS_ENUM(NSInteger, ApproovInterceptorAction) {
 
 /// Message describing the result
 @property(copy) NSString *message;
+
+/// The service mutator that made the decisions for the request, to be used for
+/// every later decision of the same request
+@property(nullable) ApproovMutatorSnapshot *mutator;
 
 /// Creates an interceptor result.
 ///

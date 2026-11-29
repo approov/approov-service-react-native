@@ -473,6 +473,7 @@ private func testBridgeIgnoresStandardDecisionsForHostsNotAdded() {
             var error: NSError?
             let proceeds = bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(result(status),
                                                                                              url: url,
+                                                                                             mutator: nil,
                                                                                              errorPointer: &error)
             assertTrue(proceeds, "\(name): \(status) on a host not added must not abort")
             assertTrue(error == nil, "\(name): \(status) on a host not added must not surface an error")
@@ -483,6 +484,7 @@ private func testBridgeIgnoresStandardDecisionsForHostsNotAdded() {
     var abortError: NSError?
     let proceeds = bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(result(.noNetwork),
                                                                                      url: url,
+                                                                                     mutator: nil,
                                                                                      errorPointer: &abortError)
     assertFalse(proceeds, "An app's own mutator must be able to abort a request to a host not added")
     assertTrue(abortError?.localizedDescription.contains("app abort") == true,
@@ -542,6 +544,70 @@ private func testDefaultTokenDecisions() {
                "MITM_DETECTED must abort with a network error through the bridge")
 }
 
+// A custom mutator that marks the processed request and aborts every secure string substitution.
+private struct MarkingMutator: ApproovServiceMutator {
+    func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
+                                                   header: String) throws -> Bool {
+        throw ApproovServiceError.permanentError(message: "marking header abort")
+    }
+
+    func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
+                                                       queryKey: String) throws -> Bool {
+        throw ApproovServiceError.permanentError(message: "marking query abort")
+    }
+
+    func handleInterceptorProcessedRequest(_ request: URLRequest,
+                                           changes: ApproovRequestMutations) throws -> URLRequest {
+        var marked = request
+        marked.setValue("marked", forHTTPHeaderField: "X-Mutator")
+        return marked
+    }
+}
+
+// The mutator taken when a request's processing starts makes every decision for that request, even if
+// another mutator is installed meanwhile; without one the bridge uses the active mutator.
+private func testBridgeUsesTheRequestMutatorForEveryDecision() {
+    let bridge = ApproovServiceMutatorBridge.shared
+    let url = "https://api.example.com/reply"
+    bridge.serviceMutator = MarkingMutator()
+    let snapshot = bridge.mutatorSnapshot()
+    bridge.resetToDefault()
+
+    var tokenError: NSError?
+    assertTrue(bridge.handleInterceptorFetchTokenResult(result(.success), url: url, mutator: snapshot,
+                                                        errorPointer: &tokenError),
+               "The request mutator should proceed on SUCCESS")
+    var headerError: NSError?
+    _ = bridge.handleInterceptorHeaderSubstitutionResult(result(.success), header: "Api-Key", mutator: snapshot,
+                                                         errorPointer: &headerError)
+    assertTrue(headerError?.localizedDescription.contains("marking header abort") == true,
+               "The header decision must be made by the request mutator, not the one installed later")
+    var queryError: NSError?
+    _ = bridge.handleInterceptorQueryParamSubstitutionResult(result(.success), queryKey: "api_key", mutator: snapshot,
+                                                             errorPointer: &queryError)
+    assertTrue(queryError?.localizedDescription.contains("marking query abort") == true,
+               "The query parameter decision must be made by the request mutator, not the one installed later")
+    var hostError: NSError?
+    assertTrue(bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(result(.noNetwork), url: url,
+                                                                                 mutator: snapshot,
+                                                                                 errorPointer: &hostError),
+               "The request mutator inherits the standard decision for a host not added")
+    let request = NSMutableURLRequest(url: URL(string: url)!)
+    var processError: NSError?
+    assertTrue(bridge.processRequest(request, tokenHeader: "Approov-Token", traceIDHeader: "Approov-TraceID",
+                                     mutator: snapshot, errorPointer: &processError),
+               "The request mutator should process the request")
+    assertTrue(request.value(forHTTPHeaderField: "X-Mutator") == "marked",
+               "The processed request must come from the request mutator, not the one installed later")
+
+    // without a request mutator, the active one decides
+    var activeError: NSError?
+    assertTrue(bridge.handleInterceptorHeaderSubstitutionResult(result(.success), header: "Api-Key", mutator: nil,
+                                                                errorPointer: &activeError),
+               "Without a request mutator the active default mutator should substitute on SUCCESS")
+    assertTrue(activeError == nil, "The active default mutator must not abort a substitution")
+}
+
 @main
 struct PolicyMutatorTestsRunner {
     static func main() {
@@ -557,6 +623,7 @@ struct PolicyMutatorTestsRunner {
         testBridgeRoutesPinningHookToActiveMutator()
         testBridgeIgnoresStandardDecisionsForHostsNotAdded()
         testDefaultTokenDecisions()
+        testBridgeUsesTheRequestMutatorForEveryDecision()
 
         do {
             try testSignFalseForwardsRequestUnchanged()

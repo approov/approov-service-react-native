@@ -111,8 +111,16 @@ public class ApproovInterceptor implements Interceptor {
             return chain.proceed(request);
         }
 
+        // the mutator in force now governs every attempt of the request, so it is tagged on the
+        // request; a request this interceptor already processed, such as one an app interceptor
+        // sends again from its response, keeps the mutator it was first processed with
+        ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
+
         // proceed with the rest of the chain
-        return chain.proceed(protect(request));
+        Request protectedRequest = protect(request, mutator);
+        if (protectedRequest.tag(ApproovServiceMutator.class) != mutator)
+            protectedRequest = protectedRequest.newBuilder().tag(ApproovServiceMutator.class, mutator).build();
+        return chain.proceed(protectedRequest);
     }
 
     /**
@@ -122,19 +130,20 @@ public class ApproovInterceptor implements Interceptor {
      * as a new call from Response.request()) first has those credentials removed.
      *
      * @param original the request as the app presents it
+     * @param mutator the service mutator for the request
      * @return the request to send
      * @throws IOException if processing must fail the request
      */
-    private Request protect(Request original) throws IOException {
+    private Request protect(Request original, ApproovServiceMutator mutator) throws IOException {
         ApproovIssuedHeaders earlier = original.tag(ApproovIssuedHeaders.class);
         if (earlier != null)
             original = earlier.stripIfOtherOrigin(original);
-        return ApproovIssuedHeaders.tag(original, process(original));
+        return ApproovIssuedHeaders.tag(original, process(original, mutator));
     }
 
     // Adds the Approov token, trace ID, secure string substitutions and any signature to a
     // request, or returns it unchanged if it must not be protected.
-    private Request process(Request request) throws IOException {
+    private Request process(Request request, ApproovServiceMutator mutator) throws IOException {
         ApproovService approovService = service();
         if (approovService == null)
             return request;
@@ -157,9 +166,6 @@ public class ApproovInterceptor implements Interceptor {
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "development host forwarded: " + url);
             return request;
         }
-
-        // obtain the mutator to use for this request - this is always non-null
-        ApproovServiceMutator mutator = approovService.getServiceMutator();
 
         // check if we should intercept this request
         try {

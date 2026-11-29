@@ -3232,6 +3232,45 @@ static void TestMutatorDeclineOnFailureSendsRequestUntouched(void) {
   ApproovMutatorBridgeReset();
 }
 
+// One mutator makes every decision for a request: a mutator installed while the request is processed (here
+// by the token decision itself) applies only to later requests.
+static void TestOneMutatorDecidesTheWholeRequest(void) {
+  ApproovService *service = SecureStringPlaceholderService();
+  __block NSInteger tokenDecisions = 0;
+  ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
+    (void)result;
+    (void)url;
+    (void)errorPointer;
+    tokenDecisions += 1;
+    // a mutator installed now that aborts every substitution
+    ApproovMutatorBridgeSetHeaderSubstitutionHandler(^BOOL(id substitutionResult, NSString *header, NSError **error) {
+      (void)substitutionResult;
+      (void)header;
+      if (error != NULL) {
+        *error = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                     code:1
+                                 userInfo:@{NSLocalizedDescriptionKey : @"later mutator", @"type" : @"general"}];
+      }
+      return NO;
+    });
+    return YES;
+  });
+
+  ApproovInterceptorResult *result = InterceptPlaceholderRequest(service, TargetURL());
+
+  AssertEqualIntegers(1, tokenDecisions, @"The token decision should be made once");
+  AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                      @"A mutator installed during the request must not decide its substitutions");
+  AssertEqualObjects(@"header-secret", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                     @"The request's own mutator should substitute the secure string");
+  AssertNotNil(result.mutator, @"The result should carry the mutator of the request");
+
+  ApproovInterceptorResult *later = InterceptPlaceholderRequest(service, TargetURL());
+  AssertEqualIntegers(ApproovInterceptorActionFail, later.action,
+                      @"The mutator installed meanwhile should decide the next request");
+  ApproovMutatorBridgeReset();
+}
+
 
 int main(void) {
   @autoreleasepool {
@@ -3354,6 +3393,7 @@ int main(void) {
       ^{ TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(); },
       ^{ TestDefaultTokenDecisionsOnFailure(); },
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },
+      ^{ TestOneMutatorDecidesTheWholeRequest(); },
 
     ];
 

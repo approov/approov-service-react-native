@@ -70,6 +70,32 @@ static NSError *PolicyMutatorBlockError(NSString *context, ApproovTokenFetchStat
                          }];
 }
 
+// The mutator of one request, as the real bridge takes it: here the handlers a test installed and the
+// policy, as they were when the request's processing started.
+@interface ApproovMutatorSnapshot ()
+@property(nonatomic, copy) void (^processRequestHandler)(NSMutableURLRequest *, NSString *, NSString *);
+@property(nonatomic, copy) BOOL (^fetchTokenHandler)(id, NSString *, NSError **);
+@property(nonatomic, copy) BOOL (^headerSubstitutionHandler)(id, NSString *, NSError **);
+@property(nonatomic, copy) BOOL (^queryParamSubstitutionHandler)(id, NSString *, NSError **);
+@property(nonatomic) BOOL isDefault;
+@property(nonatomic) int32_t mask;
+@end
+
+@implementation ApproovMutatorSnapshot
+@end
+
+// takes the handlers and the policy installed now
+static ApproovMutatorSnapshot *CurrentMutatorSnapshot(void) {
+  ApproovMutatorSnapshot *snapshot = [[ApproovMutatorSnapshot alloc] init];
+  snapshot.processRequestHandler = gProcessRequestHandler;
+  snapshot.fetchTokenHandler = gFetchTokenHandler;
+  snapshot.headerSubstitutionHandler = gHeaderSubstitutionHandler;
+  snapshot.queryParamSubstitutionHandler = gQueryParamSubstitutionHandler;
+  snapshot.isDefault = gIsDefaultMutator;
+  snapshot.mask = gLastPolicyMutatorMask;
+  return snapshot;
+}
+
 @implementation ApproovServiceMutatorBridge
 
 static NSInteger sStubLogLevel = 2;
@@ -85,6 +111,10 @@ static NSInteger sStubLogLevel = 2;
   return sharedBridge;
 }
 
+- (ApproovMutatorSnapshot *)mutatorSnapshot {
+  return CurrentMutatorSnapshot();
+}
+
 - (BOOL)handlePinningShouldProcessRequest:(NSURLRequest *)request {
   return (gPinningHandler != nil) ? gPinningHandler(request) : YES;
 }
@@ -92,18 +122,28 @@ static NSInteger sStubLogLevel = 2;
 - (void)processRequest:(NSMutableURLRequest *)request
            tokenHeader:(NSString *)tokenHeader
          traceIDHeader:(NSString *)traceIDHeader {
-  [self processRequest:request
-           tokenHeader:tokenHeader
-         traceIDHeader:traceIDHeader
-          errorPointer:nil];
+  [self processRequest:request tokenHeader:tokenHeader traceIDHeader:traceIDHeader mutator:nil errorPointer:nil];
 }
 
 - (BOOL)processRequest:(NSMutableURLRequest *)request
            tokenHeader:(NSString *)tokenHeader
          traceIDHeader:(NSString *)traceIDHeader
           errorPointer:(NSError **)errorPointer {
-  if (gProcessRequestHandler != nil) {
-    gProcessRequestHandler(request, tokenHeader, traceIDHeader);
+  return [self processRequest:request
+                  tokenHeader:tokenHeader
+                traceIDHeader:traceIDHeader
+                      mutator:nil
+                 errorPointer:errorPointer];
+}
+
+- (BOOL)processRequest:(NSMutableURLRequest *)request
+           tokenHeader:(NSString *)tokenHeader
+         traceIDHeader:(NSString *)traceIDHeader
+               mutator:(ApproovMutatorSnapshot *)mutator
+          errorPointer:(NSError **)errorPointer {
+  ApproovMutatorSnapshot *snapshot = mutator ?: CurrentMutatorSnapshot();
+  if (snapshot.processRequestHandler != nil) {
+    snapshot.processRequestHandler(request, tokenHeader, traceIDHeader);
   }
   return YES;
 }
@@ -111,13 +151,21 @@ static NSInteger sStubLogLevel = 2;
 - (BOOL)handleInterceptorFetchTokenResult:(id)result
                                       url:(NSString *)url
                              errorPointer:(NSError **)errorPointer {
-  if (gFetchTokenHandler != nil) {
-    return gFetchTokenHandler(result, url, errorPointer);
+  return [self handleInterceptorFetchTokenResult:result url:url mutator:nil errorPointer:errorPointer];
+}
+
+- (BOOL)handleInterceptorFetchTokenResult:(id)result
+                                      url:(NSString *)url
+                                  mutator:(ApproovMutatorSnapshot *)mutator
+                             errorPointer:(NSError **)errorPointer {
+  ApproovMutatorSnapshot *snapshot = mutator ?: CurrentMutatorSnapshot();
+  if (snapshot.fetchTokenHandler != nil) {
+    return snapshot.fetchTokenHandler(result, url, errorPointer);
   }
 
   ApproovTokenFetchResult *fetchResult = (ApproovTokenFetchResult *)result;
-  if (!gIsDefaultMutator) {
-    switch (PolicyMutatorDecide(gLastPolicyMutatorMask, fetchResult.status)) {
+  if (!snapshot.isDefault) {
+    switch (PolicyMutatorDecide(snapshot.mask, fetchResult.status)) {
     case PolicyMutatorDecisionProceed:
       return YES;
     case PolicyMutatorDecisionForward:
@@ -172,11 +220,13 @@ static NSInteger sStubLogLevel = 2;
 // fetch token handler a test installs, may abort; the standard decisions never do.
 - (BOOL)handleInterceptorFetchTokenResultIgnoringStandardDecisions:(id)result
                                                                url:(NSString *)url
+                                                           mutator:(ApproovMutatorSnapshot *)mutator
                                                       errorPointer:(NSError **)errorPointer {
-  if (gFetchTokenHandler == nil)
+  ApproovMutatorSnapshot *snapshot = mutator ?: CurrentMutatorSnapshot();
+  if (snapshot.fetchTokenHandler == nil)
     return YES;
   NSError *error = nil;
-  if (gFetchTokenHandler(result, url, &error) || (error == nil))
+  if (snapshot.fetchTokenHandler(result, url, &error) || (error == nil))
     return YES;
   if (errorPointer != NULL)
     *errorPointer = error;
@@ -186,8 +236,16 @@ static NSInteger sStubLogLevel = 2;
 - (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
                                            header:(NSString *)header
                                      errorPointer:(NSError **)errorPointer {
-  if (gHeaderSubstitutionHandler != nil) {
-    return gHeaderSubstitutionHandler(result, header, errorPointer);
+  return [self handleInterceptorHeaderSubstitutionResult:result header:header mutator:nil errorPointer:errorPointer];
+}
+
+- (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
+                                           header:(NSString *)header
+                                          mutator:(ApproovMutatorSnapshot *)mutator
+                                     errorPointer:(NSError **)errorPointer {
+  ApproovMutatorSnapshot *snapshot = mutator ?: CurrentMutatorSnapshot();
+  if (snapshot.headerSubstitutionHandler != nil) {
+    return snapshot.headerSubstitutionHandler(result, header, errorPointer);
   }
 
   // the standard decisions, of the default mutator and of PolicyMutator under any mask, mirroring
@@ -199,8 +257,19 @@ static NSInteger sStubLogLevel = 2;
 - (BOOL)handleInterceptorQueryParamSubstitutionResult:(id)result
                                              queryKey:(NSString *)queryKey
                                          errorPointer:(NSError **)errorPointer {
-  if (gQueryParamSubstitutionHandler != nil) {
-    return gQueryParamSubstitutionHandler(result, queryKey, errorPointer);
+  return [self handleInterceptorQueryParamSubstitutionResult:result
+                                                    queryKey:queryKey
+                                                     mutator:nil
+                                                errorPointer:errorPointer];
+}
+
+- (BOOL)handleInterceptorQueryParamSubstitutionResult:(id)result
+                                             queryKey:(NSString *)queryKey
+                                              mutator:(ApproovMutatorSnapshot *)mutator
+                                         errorPointer:(NSError **)errorPointer {
+  ApproovMutatorSnapshot *snapshot = mutator ?: CurrentMutatorSnapshot();
+  if (snapshot.queryParamSubstitutionHandler != nil) {
+    return snapshot.queryParamSubstitutionHandler(result, queryKey, errorPointer);
   }
 
   // the standard decisions, of the default mutator and of PolicyMutator under any mask, mirroring

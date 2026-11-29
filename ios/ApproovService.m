@@ -1554,6 +1554,24 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
  * @return ApproovInterceptorResult providing the result of the update
  */
 - (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request {
+  // one service mutator makes every decision for this request, even if another is
+  // installed while it is processed; the result carries it for the later decisions
+  ApproovMutatorSnapshot *mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshot];
+  ApproovInterceptorResult *result = [self interceptRequest:request mutator:mutator];
+  result.mutator = mutator;
+  return result;
+}
+
+/**
+ * Adds Approov to the given request, as interceptRequest: does, with every
+ * decision made by the given service mutator.
+ *
+ * @param request is the request being updated
+ * @param mutator is the service mutator of the request
+ * @return ApproovInterceptorResult providing the result of the update
+ */
+- (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request
+                                       mutator:(ApproovMutatorSnapshot *)mutator {
   // copy request into a form were it can be updated
   NSMutableURLRequest *updatedRequest = [request mutableCopy];
 
@@ -1725,6 +1743,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       if (![[ApproovServiceMutatorBridge shared]
               handleInterceptorFetchTokenResultIgnoringStandardDecisions:result
                                                                      url:url
+                                                                 mutator:mutator
                                                             errorPointer:&mutatorError])
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
     } @catch (NSException *exception) {
@@ -1753,6 +1772,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
     proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
         handleInterceptorFetchTokenResult:result
                                       url:url
+                                  mutator:mutator
                              errorPointer:&mutatorError];
     if (!proceedWithHeaders && (mutatorError != nil))
       return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
@@ -1859,6 +1879,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorHeaderSubstitutionResult:result
                                             header:header
+                                           mutator:mutator
                                       errorPointer:&mutatorError];
       if (!shouldSubstitute && (mutatorError != nil))
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
@@ -1921,6 +1942,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorQueryParamSubstitutionResult:result
                                                queryKey:key
+                                                mutator:mutator
                                            errorPointer:&mutatorError];
       if (!shouldSubstitute && (mutatorError != nil))
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
@@ -2392,6 +2414,7 @@ RCT_EXPORT_METHOD(fetchWithApproov : (NSString *)url options : (NSDictionary *)
                 processRequest:finalRequest
                    tokenHeader:[ApproovService sharedTokenHeader]
                  traceIDHeader:[ApproovService sharedTraceIDHeader]
+                       mutator:result.mutator
                   errorPointer:&mutatorError];
         if (!mutatorSucceeded) {
           reject(@"approov_error",

@@ -559,6 +559,7 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
                   processRequest:processed
                      tokenHeader:[ApproovService sharedTokenHeader]
                    traceIDHeader:[ApproovService sharedTraceIDHeader]
+                         mutator:result.mutator
                     errorPointer:&mutatorError]) {
             [PinningURLSessionDelegate recordPreApproovRequest:clean
                                             onProcessedRequest:processed];

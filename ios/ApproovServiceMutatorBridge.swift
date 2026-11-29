@@ -2,6 +2,25 @@ import Foundation
 import Approov
 import os.log
 
+/**
+ * The service mutator taken when the processing of a request starts. Every decision for that request
+ * (the token fetch, the secure string substitutions and the processed request) is made by this one
+ * mutator, even if another mutator is installed while the request is processed.
+ */
+@objc public final class ApproovMutatorSnapshot: NSObject {
+    // the mutator that makes the decisions of the request
+    let mutator: ApproovServiceMutator
+
+    init(_ mutator: ApproovServiceMutator) {
+        self.mutator = mutator
+        super.init()
+    }
+
+    public override var description: String {
+        return String(describing: mutator)
+    }
+}
+
 @objc public class ApproovServiceMutatorBridge: NSObject {
     @objc public static let shared = ApproovServiceMutatorBridge()
 
@@ -51,6 +70,21 @@ import os.log
     private override init() {
         _serviceMutator = ApproovServiceMutatorDefault.shared
         super.init()
+    }
+
+    /**
+     * Takes the active service mutator for one request. Pass it to every decision of that request so
+     * that one mutator makes them all.
+     *
+     * - Returns: the active service mutator.
+     */
+    @objc public func mutatorSnapshot() -> ApproovMutatorSnapshot {
+        return ApproovMutatorSnapshot(serviceMutator)
+    }
+
+    // the mutator of a request, or the active one if there is none
+    private func mutator(_ snapshot: ApproovMutatorSnapshot?) -> ApproovServiceMutator {
+        return snapshot?.mutator ?? serviceMutator
     }
 
     /**
@@ -119,12 +153,34 @@ import os.log
     }
     
     @objc public func processRequest(_ request: NSMutableURLRequest, tokenHeader: String?, traceIDHeader: String?) {
-        _ = processRequest(request, tokenHeader: tokenHeader, traceIDHeader: traceIDHeader, errorPointer: nil)
+        _ = processRequest(request, tokenHeader: tokenHeader, traceIDHeader: traceIDHeader, mutator: nil,
+                           errorPointer: nil)
     }
 
     @objc public func processRequest(_ request: NSMutableURLRequest,
                                      tokenHeader: String?,
                                      traceIDHeader: String?,
+                                     errorPointer: NSErrorPointer) -> Bool {
+        return processRequest(request, tokenHeader: tokenHeader, traceIDHeader: traceIDHeader, mutator: nil,
+                              errorPointer: errorPointer)
+    }
+
+    /**
+     * Calls the processed request callback of the mutator of a request, and copies the request it returns
+     * back into the request.
+     *
+     * - Parameters:
+     *   - request: the request to process, updated in place.
+     *   - tokenHeader: the token header name.
+     *   - traceIDHeader: the trace ID header name.
+     *   - mutator: the mutator of the request, or nil for the active mutator.
+     *   - errorPointer: receives the error of an abort.
+     * - Returns: true if the request proceeds, false if the mutator aborts it.
+     */
+    @objc public func processRequest(_ request: NSMutableURLRequest,
+                                     tokenHeader: String?,
+                                     traceIDHeader: String?,
+                                     mutator snapshot: ApproovMutatorSnapshot?,
                                      errorPointer: NSErrorPointer) -> Bool {
         let urlRequest = request as URLRequest
         let changes = ApproovRequestMutations()
@@ -142,7 +198,7 @@ import os.log
         }
         
         do {
-            let processedRequest = try serviceMutator.handleInterceptorProcessedRequest(urlRequest, changes: changes)
+            let processedRequest = try mutator(snapshot).handleInterceptorProcessedRequest(urlRequest, changes: changes)
             
             // Copy back the mutable URLRequest state so custom mutators can change
             // request behavior, not just add or update headers.
@@ -192,13 +248,31 @@ import os.log
     }
 
     @objc public func handleInterceptorFetchTokenResult(_ result: Any, url: String, errorPointer: NSErrorPointer) -> Bool {
+        return handleInterceptorFetchTokenResult(result, url: url, mutator: nil, errorPointer: errorPointer)
+    }
+
+    /**
+     * Asks the mutator of a request how to handle its token fetch result.
+     *
+     * - Parameters:
+     *   - result: the token fetch result.
+     *   - url: the URL for which the token was requested.
+     *   - mutator: the mutator of the request, or nil for the active mutator.
+     *   - errorPointer: receives the error of an abort.
+     * - Returns: true to proceed with the Approov headers the status allows, false to proceed with none or
+     *   to abort, as the error tells.
+     */
+    @objc public func handleInterceptorFetchTokenResult(_ result: Any,
+                                                        url: String,
+                                                        mutator snapshot: ApproovMutatorSnapshot?,
+                                                        errorPointer: NSErrorPointer) -> Bool {
         guard let fetchResult = result as? ApproovTokenFetchResult else {
             ApproovServiceMutatorBridge.logError("Invalid result type passed to handleInterceptorFetchTokenResult")
             return false
         }
         
         do {
-            return try serviceMutator.handleInterceptorFetchTokenResult(fetchResult, url: url)
+            return try mutator(snapshot).handleInterceptorFetchTokenResult(fetchResult, url: url)
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
@@ -216,21 +290,23 @@ import os.log
      * - Parameters:
      *   - result: the token fetch result.
      *   - url: the URL for which the token was requested.
+     *   - mutator: the mutator of the request, or nil for the active mutator.
      *   - errorPointer: receives the error of an abort.
      * - Returns: true if the request is sent untouched, false if the app's own mutator aborts it.
      */
     @objc public func handleInterceptorFetchTokenResultIgnoringStandardDecisions(_ result: Any,
                                                                                url: String,
+                                                                               mutator snapshot: ApproovMutatorSnapshot?,
                                                                                errorPointer: NSErrorPointer) -> Bool {
         guard let fetchResult = result as? ApproovTokenFetchResult else {
             ApproovServiceMutatorBridge.logError("Invalid result type passed to handleInterceptorFetchTokenResultIgnoringStandardDecisions")
             return true
         }
-        let mutator = serviceMutator
+        let requestMutator = mutator(snapshot)
         let decisions = ApproovStandardDecisions()
         do {
             _ = try ApproovStandardDecisions.withCurrent(decisions) {
-                try mutator.handleInterceptorFetchTokenResult(fetchResult, url: url)
+                try requestMutator.handleInterceptorFetchTokenResult(fetchResult, url: url)
             }
             return true
         } catch {
@@ -248,13 +324,31 @@ import os.log
     @objc public func handleInterceptorHeaderSubstitutionResult(_ result: Any,
                                                                 header: String,
                                                                 errorPointer: NSErrorPointer) -> Bool {
+        return handleInterceptorHeaderSubstitutionResult(result, header: header, mutator: nil,
+                                                         errorPointer: errorPointer)
+    }
+
+    /**
+     * Asks the mutator of a request whether to substitute a header with its secure string.
+     *
+     * - Parameters:
+     *   - result: the secure string fetch result.
+     *   - header: the header being substituted.
+     *   - mutator: the mutator of the request, or nil for the active mutator.
+     *   - errorPointer: receives the error of an abort.
+     * - Returns: true to substitute, false to skip it or to abort, as the error tells.
+     */
+    @objc public func handleInterceptorHeaderSubstitutionResult(_ result: Any,
+                                                                header: String,
+                                                                mutator snapshot: ApproovMutatorSnapshot?,
+                                                                errorPointer: NSErrorPointer) -> Bool {
         guard let fetchResult = result as? ApproovTokenFetchResult else {
             ApproovServiceMutatorBridge.logError("Invalid result type passed to handleInterceptorHeaderSubstitutionResult")
             return false
         }
 
         do {
-            return try serviceMutator.handleInterceptorHeaderSubstitutionResult(fetchResult, header: header)
+            return try mutator(snapshot).handleInterceptorHeaderSubstitutionResult(fetchResult, header: header)
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
@@ -266,13 +360,31 @@ import os.log
     @objc public func handleInterceptorQueryParamSubstitutionResult(_ result: Any,
                                                                     queryKey: String,
                                                                     errorPointer: NSErrorPointer) -> Bool {
+        return handleInterceptorQueryParamSubstitutionResult(result, queryKey: queryKey, mutator: nil,
+                                                             errorPointer: errorPointer)
+    }
+
+    /**
+     * Asks the mutator of a request whether to substitute a query parameter with its secure string.
+     *
+     * - Parameters:
+     *   - result: the secure string fetch result.
+     *   - queryKey: the query parameter being substituted.
+     *   - mutator: the mutator of the request, or nil for the active mutator.
+     *   - errorPointer: receives the error of an abort.
+     * - Returns: true to substitute, false to skip it or to abort, as the error tells.
+     */
+    @objc public func handleInterceptorQueryParamSubstitutionResult(_ result: Any,
+                                                                    queryKey: String,
+                                                                    mutator snapshot: ApproovMutatorSnapshot?,
+                                                                    errorPointer: NSErrorPointer) -> Bool {
         guard let fetchResult = result as? ApproovTokenFetchResult else {
             ApproovServiceMutatorBridge.logError("Invalid result type passed to handleInterceptorQueryParamSubstitutionResult")
             return false
         }
 
         do {
-            return try serviceMutator.handleInterceptorQueryParamSubstitutionResult(fetchResult, queryKey: queryKey)
+            return try mutator(snapshot).handleInterceptorQueryParamSubstitutionResult(fetchResult, queryKey: queryKey)
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError

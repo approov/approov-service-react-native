@@ -29,4 +29,9 @@ describe('issue references', () => {
     }
     expect(others).toEqual([]);
   });
+
+  it('do not say who reported a problem in the CHANGELOG', () => {
+    const text = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+    expect(text.match(/[^.]*reported by a customer[^.]*/gi) || []).toEqual([]);
+  });
 });

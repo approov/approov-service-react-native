@@ -166,6 +166,18 @@ public class ServerAdjustedTimeTest {
     }
 
     @Test
+    public void reactMethodRejectsWhenTheSdkFails() throws Exception {
+        setState(true, "config");
+        sdk.when(Approov::getServerAdjustedCurrentTimeMS).thenThrow(new IllegalArgumentException("sdk failure"));
+        Promise promise = mock(Promise.class);
+
+        service().getServerAdjustedCurrentTimeMS(promise);
+
+        verify(promise).reject(eq("getServerAdjustedCurrentTimeMS"), anyString(), any(WritableMap.class));
+        verify(promise, never()).resolve(any());
+    }
+
+    @Test
     public void reactMethodRejectsBeforeInitialize() throws Exception {
         setState(false, null);
         Promise promise = mock(Promise.class);

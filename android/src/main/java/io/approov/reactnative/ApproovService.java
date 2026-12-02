@@ -2015,6 +2015,10 @@ public class ApproovService extends ReactContextBaseJavaModule {
         } catch (IllegalStateException e) {
             promise.reject("getServerAdjustedCurrentTimeMS", "IllegalState: " + e.getMessage(),
                     getErrorUserInfo(false));
+        } catch (RuntimeException | LinkageError e) {
+            // a React method that throws ends the app, so any other SDK failure rejects the promise
+            promise.reject("getServerAdjustedCurrentTimeMS", e.getClass().getName() + ": " + e.getMessage(),
+                    getErrorUserInfo(false));
         }
     }
 

@@ -1,6 +1,7 @@
 package io.approov.reactnative;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
@@ -95,5 +96,26 @@ public class SigningBodyTest {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(sentBytes);
         assertEquals("sha-256=:" + java.util.Base64.getEncoder().encodeToString(digest) + ":",
                 signed.header("Content-Digest"));
+    }
+
+    @Test
+    public void aBodyReadableOnceIsSentWhenTheRequestFallsBackToUnsigned() throws Exception {
+        // a device without an install key gives no signature, so the request is sent unsigned
+        CombinedSigningTest.TestSigner signer = new CombinedSigningTest.TestSigner(
+                ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
+        signer.installSignature = "";
+        Request request = new Request.Builder()
+                .url("https://api.example.com/upload")
+                .header("Approov-Token", "token")
+                .post(new ReadOnceBody())
+                .build();
+        Request sent = signer.handleInterceptorProcessedRequest(mock(ApproovService.class), request,
+                CombinedSigningTest.tokenChanges());
+        assertNull(sent.header("Signature"));
+        assertNull(sent.header("Content-Digest"));
+
+        Buffer written = new Buffer();
+        sent.body().writeTo(written);
+        assertEquals(new String(CONTENT, StandardCharsets.UTF_8), written.readUtf8());
     }
 }

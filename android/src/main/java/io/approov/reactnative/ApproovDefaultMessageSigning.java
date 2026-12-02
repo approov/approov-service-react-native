@@ -356,6 +356,22 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     }
 
     /**
+     * Gets the request to send unsigned after signing started: the request with its own headers, so
+     * without a Content-Digest the signer added, but with the copy of the body a digest read, as the
+     * original body may be readable only once.
+     *
+     * @param request is the request given to the signer
+     * @param provider is the component provider, which holds any body copy
+     * @return the request to send unsigned
+     */
+    private static Request unsignedRequest(Request request, OkHttpComponentProvider provider) {
+        RequestBody body = provider.getRequest().body();
+        if (body == request.body())
+            return request;
+        return request.newBuilder().method(request.method(), body).build();
+    }
+
+    /**
      * Logs a message-signing failure that should not abort the request.
      *
      * <p>Fail-open/fail-closed rule for message signing: a failure to obtain or
@@ -500,6 +516,8 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             return request;
         }
         // generate and add a message signature
+        // a body digest replaces the body with the bytes it read, which an unsigned request must
+        // also send (see unsignedRequest)
         OkHttpComponentProvider provider = new OkHttpComponentProvider(request);
         SignatureParameters params;
         try {
@@ -510,7 +528,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             throw e;
         } catch (RuntimeException e) {
             // any other failure, such as in a custom factory, sends the request unsigned
-            return proceedUnsigned(request,
+            return proceedUnsigned(unsignedRequest(request, provider),
                     "Message signing: the signature parameters were not created. The request is sent unsigned.", e);
         }
         if (params == null) {
@@ -545,7 +563,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             try {
                 message = new SignatureBaseBuilder(algParams, provider).createSignatureBase();
             } catch (RuntimeException e) {
-                return proceedUnsigned(request,
+                return proceedUnsigned(unsignedRequest(request, provider),
                         "Message signing: the signature base was not created. The request is sent unsigned.", e);
             }
             // WARNING never log the message as it contains an Approov token which provides
@@ -563,7 +581,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         }
         if (signatures.isEmpty()) {
             Throwable cause = missing.isEmpty() ? null : missing.values().iterator().next();
-            return proceedUnsigned(request,
+            return proceedUnsigned(unsignedRequest(request, provider),
                     "Message signing: no signature is available. The request is sent unsigned.", cause);
         }
         for (Map.Entry<String, Throwable> entry : missing.entrySet()) {
@@ -579,7 +597,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             sigHeader = Dictionary.valueOf(signatures).serialize();
             sigInputHeader = Dictionary.valueOf(signatureInputs).serialize();
         } catch (RuntimeException e) {
-            return proceedUnsigned(request,
+            return proceedUnsigned(unsignedRequest(request, provider),
                     "Message signing: the signature headers were not created. The request is sent unsigned.", e);
         }
 

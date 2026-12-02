@@ -71,6 +71,7 @@ extern NSMutableSet<NSString *> *exclusionURLRegexs;
 - (void)addSubstitutionQueryParam:(NSString *)key;
 - (void)addExclusionURLRegex:(NSString *)urlRegex;
 - (void)logMessage:(NSString *)message level:(NSInteger)level;
++ (NSString *)loggableURL:(NSURL *)url;
 - (void)setServiceMutatorType:(double)mask
                          sign:(BOOL)sign
                 signatureMode:(NSString *)signatureMode
@@ -3253,6 +3254,17 @@ static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
   }
 }
 
+// The debug line with the loggable token gives the request URL without its user info, query or fragment,
+// which can hold secrets (spec 5.10).
+static void TestTokenLogURLHasNoUserInfoQueryOrFragment(void) {
+  AssertEqualObjects(@"https://api.example.com/data",
+                     [ApproovService loggableURL:[NSURL URLWithString:@"https://user:pw@api.example.com/data?key=query-key#frag"]],
+                     @"The logged URL must leave out user info, query and fragment");
+  AssertEqualObjects(@"https://api.example.com:8443/a/b",
+                     [ApproovService loggableURL:[NSURL URLWithString:@"https://api.example.com:8443/a/b"]],
+                     @"The logged URL keeps the host, port and path");
+}
+
 // A custom mutator that aborts a secure string substitution with its own error aborts the request.
 static void TestCustomMutatorMayAbortSecureStringSubstitution(void) {
   ApproovService *service = SecureStringPlaceholderService();
@@ -3570,6 +3582,7 @@ int main(void) {
       ^{ TestSecureStringFailureSendsStatusName(); },
       ^{ TestCustomMutatorMayAbortSecureStringSubstitution(); },
       ^{ TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(); },
+      ^{ TestTokenLogURLHasNoUserInfoQueryOrFragment(); },
       ^{ TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(); },
       ^{ TestDefaultTokenDecisionsOnFailure(); },
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },

@@ -210,7 +210,8 @@ public class ApproovInterceptor implements Interceptor {
         ApproovService.recordLastARC(approovResults);
         if (!approovService.isSuppressLoggingUnknownURL()
                 || (approovResults.getStatus() != Approov.TokenFetchStatus.UNKNOWN_URL))
-            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token for " + url + ": " + approovResults.getLoggableToken());
+            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token for " + loggableUrl(request.url()) + ": "
+                    + approovResults.getLoggableToken());
 
         // Acknowledge configuration changes before reading the latest pins. Refresh only once
         // if both flags are set. The shared network interceptor will check this same request
@@ -492,6 +493,17 @@ public class ApproovInterceptor implements Interceptor {
         }
 
         return request;
+    }
+
+    /**
+     * Gets a URL for the log, without its user info, query or fragment, which can hold secrets
+     * (spec 5.10).
+     *
+     * @param url the URL
+     * @return the URL without user info, query or fragment
+     */
+    static String loggableUrl(HttpUrl url) {
+        return url.newBuilder().username("").password("").query(null).fragment(null).build().toString();
     }
 
     /**

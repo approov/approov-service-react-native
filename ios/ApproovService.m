@@ -1743,7 +1743,8 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   ApproovRecordLastARC(result);
   if (!suppressLoggingUnknownURL ||
       ([result status] != ApproovTokenFetchStatusUnknownURL))
-    ApproovLogD(@"token for %@: %@", url, [result loggableToken]);
+    ApproovLogD(@"token for %@: %@", [ApproovService loggableURL:updatedRequest.URL],
+                [result loggableToken]);
 
   // log if a configuration update is received and call fetchConfig to clear the
   // update state
@@ -2344,6 +2345,25 @@ RCT_EXPORT_METHOD(updateClientFactory : (BOOL)wrapExisting resolve : (
   ApproovLogI(@"updateClientFactory (iOS stub) called with wrapExisting: %@",
               wrapExisting ? @"YES" : @"NO");
   resolve(@YES);
+}
+
+/**
+ * Gets a URL for the log, without its user info, query or fragment, which can
+ * hold secrets (spec 5.10).
+ *
+ * @param url is the URL
+ * @return the URL without user info, query or fragment
+ */
++ (NSString *)loggableURL:(NSURL *)url {
+  NSURLComponents *components = (url != nil)
+      ? [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO] : nil;
+  if (components == nil)
+    return @"";
+  components.user = nil;
+  components.password = nil;
+  components.query = nil;
+  components.fragment = nil;
+  return components.string ?: @"";
 }
 
 + (BOOL)sharedApproovEnabled {

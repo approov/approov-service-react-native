@@ -876,6 +876,45 @@ private func testTargetUriLeavesOutTheDefaultPort() throws {
                "Port 443 should stay in @target-uri for http")
 }
 
+private func testSignedComponentsComeFromTheSentUrl() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+    ApproovServiceStubState.accountSignatureBase64 = Data([1, 2, 3, 4]).base64EncodedString()
+
+    _ = try signedGet("https://host/p%2Fx?q=a%20b#f")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://host/p%2Fx?q=a%20b\n") == true,
+               "The fragment should be left out of @target-uri (got \(ApproovServiceStubState.lastInstallMessage ?? "nil"))")
+
+    func provider(_ url: String) -> ApproovURLSessionComponentProvider {
+        return ApproovURLSessionComponentProvider(request: URLRequest(url: URL(string: url)!))
+    }
+    let authorities = [
+        ("https://API.Example.com:8443/p", "api.example.com:8443"),
+        ("https://api.example.com:443/p", "api.example.com"),
+        ("http://api.example.com:443/p", "api.example.com:443"),
+        ("http://[::1]:8080/p", "[::1]:8080"),
+    ]
+    for (url, authority) in authorities {
+        assertTrue(provider(url).getAuthority() == authority,
+                   "@authority of \(url) should be \(authority) (got \(provider(url).getAuthority()))")
+    }
+    assertTrue(provider("https://host/p?q=a%20b#f").getQuery() == "?q=a%20b",
+               "@query should start with ? (got \(provider("https://host/p?q=a%20b#f").getQuery()))")
+    assertTrue(provider("https://host/p").getQuery() == "?", "@query without a query should be ?")
+
+    // a host factory applies whatever the port of the request
+    let signer = defaultSigner().putHostFactory(hostName: "api.example.com",
+        factory: ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory().setUseAccountMessageSigning())
+    for url in ["https://api.example.com/p", "https://api.example.com:8443/p"] {
+        var request = URLRequest(url: URL(string: url)!)
+        request.setValue("Bearer jwt-token", forHTTPHeaderField: "Approov-Token")
+        request.setValue("trace-123", forHTTPHeaderField: "Approov-TraceID")
+        let signed = try signer.handleInterceptorProcessedRequest(request, changes: defaultChanges())
+        assertTrue(memberNames(signed) == ["account"],
+                   "The host factory should sign \(url) (got \(memberNames(signed)))")
+    }
+}
+
 // the members of a Signature or Signature-Input dictionary with their values as sent
 private func members(_ header: String?) -> [String: String] {
     guard let header else { return [:] }
@@ -1301,6 +1340,7 @@ struct ApproovMessageSigningTestsRunner {
             try testSignatureTimesUseTheServerAdjustedTime()
             try testSignatureTimesFallBackToTheDeviceClockWithOneWarning()
             try testTargetUriLeavesOutTheDefaultPort()
+            try testSignedComponentsComeFromTheSentUrl()
             try testEachDecisionHookIsDelegated()
             try testTheDelegatesProcessedRequestRunsFirstAndIsSigned()
             try testInitStillMakesTheDefaultDecisions()

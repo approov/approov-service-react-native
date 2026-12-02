@@ -228,7 +228,7 @@ public class ApproovDefaultMessageSigning: ApproovServiceMutator, CustomStringCo
 
     // the factory for the request's host, or the default one
     private func factoryFor(_ provider: ApproovURLSessionComponentProvider) -> SignatureParametersFactory? {
-        return hostFactories[provider.getAuthority()] ?? defaultFactory
+        return hostFactories[provider.getHost()] ?? defaultFactory
     }
 
     // A missing signature is logged at a higher level the first time in the process, then at debug level,
@@ -909,8 +909,30 @@ class ApproovURLSessionComponentProvider: ComponentProvider {
         return request.httpMethod ?? "GET"
     }
 
-    public func getAuthority() -> String {
+    // the host of the request, without a port, which selects a host factory
+    func getHost() -> String {
         return request.url?.host ?? ""
+    }
+
+    public func getAuthority() -> String {
+        // the host in lowercase, with any port that is not the default of the scheme (RFC 9421 section 2.2.3)
+        guard let url = request.url, let host = url.host, !host.isEmpty else {
+            return ""
+        }
+        var authority = host.lowercased()
+        if authority.contains(":") && !authority.hasPrefix("[") {
+            authority = "[\(authority)]"
+        }
+        if let port = url.port, !ApproovURLSessionComponentProvider.isDefaultPort(port, scheme: url.scheme) {
+            authority += ":\(port)"
+        }
+        return authority
+    }
+
+    // determines if a port is the default port of the scheme, which is compared without regard to case
+    static func isDefaultPort(_ port: Int, scheme: String?) -> Bool {
+        let scheme = scheme?.lowercased()
+        return ((scheme == "https") && (port == 443)) || ((scheme == "http") && (port == 80))
     }
 
     public func getScheme() -> String {
@@ -926,10 +948,11 @@ class ApproovURLSessionComponentProvider: ComponentProvider {
             components.percentEncodedPath = "/"
         }
         // leave out the port when it is the default port of the scheme
-        let scheme = components.scheme?.lowercased()
-        if let port = components.port, ((scheme == "https") && (port == 443)) || ((scheme == "http") && (port == 80)) {
+        if let port = components.port, ApproovURLSessionComponentProvider.isDefaultPort(port, scheme: components.scheme) {
             components.port = nil
         }
+        // leave out the fragment, which URLSession never sends (spec 3.3)
+        components.percentEncodedFragment = nil
         return components.string ?? url.absoluteString
     }
 
@@ -950,7 +973,9 @@ class ApproovURLSessionComponentProvider: ComponentProvider {
     }
 
     public func getQuery() -> String {
-        return percentEncodedQuery() ?? ""
+        // the query with its leading "?", which is the only value for a request without a query
+        // (RFC 9421 section 2.2.7)
+        return "?" + (percentEncodedQuery() ?? "")
     }
 
     public func getQueryParam(name: String) -> String? {

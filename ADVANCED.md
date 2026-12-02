@@ -187,7 +187,17 @@ Do not put secure string placeholders in WebSocket URLs or headers, and do not r
 Approov credentials never follow a redirect to another origin. An origin is the scheme, host and port, so a redirect from `https` to `http` on the same host, or to another port, counts as another origin. What happens to the follow-up differs by platform:
 
 * **Android:** a follow-up to another origin carries no Approov token, trace ID, message signature or substituted secure string, and it is not protected again, even if that origin is an Approov-protected API. Call such an API directly instead of through a redirect. A header the app sets itself on a new request built from `Response.request()` is kept. A follow-up to the same origin is sent as it is, with the token and any signature issued for the first request; a signature that covers the path or method no longer matches a redirect that changes them.
-* **iOS:** a follow-up is processed again for its own URL. Everything Approov added for the previous attempt is taken out (a substituted secure string goes back to its placeholder), and the follow-up is then protected, signed and pinned like a new request to that URL. A follow-up that Approov would block (for example a cleartext `http` URL, which is `BAD_URL`) fails with the same error as a first request (`499`, or `503` for a network status), not as a cancellation.
+* **iOS:** a follow-up is processed again for its own URL. Everything Approov added for the previous attempt is taken out (a substituted secure string goes back to its placeholder), and the follow-up is then protected, signed and pinned like a new request to that URL. A follow-up that Approov would block (for example a cleartext `http` URL, which is `BAD_URL`) fails with the same error as a first request (`499`, or `503` for a network status), not as a cancellation. Query parameter values that the server put in the redirect target are not looked up or replaced, as they come from the server.
+
+## Secure Strings
+
+Headers added with `addSubstitutionHeader` and query parameters added with `addSubstitutionQueryParam` have their values replaced by secure strings, on a request to an Approov API domain over `https` only.
+
+* **Keys:** use only `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`, up to 64 bytes, so that a key works in a header and in a query.
+* **Values in a header:** a value is substituted only if it is tab and printable ASCII, with no space or tab at either end. A receiver strips that whitespace, so such a value would arrive changed.
+* **Values in a query:** a value is substituted only if the URL carries it unchanged. A value with `&`, `#` or `;` is not used, as it would change the URL. Every occurrence of the parameter in the query is substituted. On iOS 16 and earlier, a value that a URL must percent-encode, such as one with a space, is not used either. Android and iOS 17 and later percent-encode it.
+* **`+` in a query:** it is sent as `+`, and a backend that decodes the query as a form reads it as a space.
+* **A value that is not used** leaves the placeholder as the app wrote it, and the service layer logs a warning with the header or parameter name, never the value. Such a value is still available through `fetchSecureString`.
 
 ## Message Signing
 

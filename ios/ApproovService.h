@@ -99,6 +99,18 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 - (ApproovInterceptorResult * _Nonnull)interceptRequest:(NSURLRequest * _Nonnull)request
                                                 mutator:(ApproovMutatorSnapshot * _Nonnull)mutator;
 
+/// Intercepts a request as interceptRequest:mutator: does, substituting no
+/// query parameter if substituteQuery is NO, as for a redirect target whose
+/// query is the server's.
+///
+/// @param request the request
+/// @param mutator the service mutator of the request
+/// @param substituteQuery NO if the query is not the app's own
+/// @return the result including a modified request and status code and message
+- (ApproovInterceptorResult * _Nonnull)interceptRequest:(NSURLRequest * _Nonnull)request
+                                                mutator:(ApproovMutatorSnapshot * _Nonnull)mutator
+                                        substituteQuery:(BOOL)substituteQuery;
+
 /// Verifies the server presents valid pinned certificates.
 ///
 /// @param serverTrust the server's trust object

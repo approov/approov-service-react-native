@@ -550,6 +550,14 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   ApproovMutatorSnapshot *mutator = nil;
   if ([mutatorID isKindOfClass:[NSNumber class]])
     mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshotWithIdentifier:mutatorID.integerValue];
+  if (mutator == nil)
+    mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshot];
+  // only the app's own URL, restored for a redirect to the URL Approov applied,
+  // has its query parameters substituted; any other target's query is the
+  // server's and none of its values is looked up (spec 7.3)
+  NSString *appURL = [NSURLProtocol propertyForKey:kApproovPreRequestURLKey inRequest:request];
+  if (appURL == nil && previous != nil)
+    appURL = [NSURLProtocol propertyForKey:kApproovPreRequestURLKey inRequest:previous];
 
   void (^protectAndComplete)(NSURLRequest *) = ^(NSURLRequest *chosen) {
     if (chosen == nil) {
@@ -568,13 +576,12 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
       // retry (network) status, 499 for a permanent one
       NSInteger failureCode = 499;
       if (service != nil) {
-        ApproovInterceptorResult *result = nil;
-        if (mutator != nil) {
-          result = [service interceptRequest:clean mutator:mutator];
-          result.mutator = mutator;
-        } else {
-          result = [service interceptRequest:clean];
-        }
+        BOOL appQuery = [appURL isKindOfClass:[NSString class]] &&
+                        [clean.URL.absoluteString isEqualToString:appURL];
+        ApproovInterceptorResult *result = [service interceptRequest:clean
+                                                             mutator:mutator
+                                                     substituteQuery:appQuery];
+        result.mutator = mutator;
         if (result.action == ApproovInterceptorActionProceed) {
           NSMutableURLRequest *processed = [result.request mutableCopy];
           NSError *mutatorError = nil;

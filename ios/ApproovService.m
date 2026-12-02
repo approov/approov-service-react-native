@@ -1596,6 +1596,23 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
  */
 - (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request
                                        mutator:(ApproovMutatorSnapshot *)mutator {
+  return [self interceptRequest:request mutator:mutator substituteQuery:YES];
+}
+
+/**
+ * Adds Approov to the given request, as interceptRequest:mutator: does, but
+ * substitutes no query parameter if substituteQuery is NO. A redirect target's
+ * query is the server's, so none of its values is looked up or replaced
+ * (spec 7.3).
+ *
+ * @param request is the request being updated
+ * @param mutator is the service mutator of the request
+ * @param substituteQuery is NO if the query is not the app's own
+ * @return ApproovInterceptorResult providing the result of the update
+ */
+- (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request
+                                       mutator:(ApproovMutatorSnapshot *)mutator
+                               substituteQuery:(BOOL)substituteQuery {
   // copy request into a form were it can be updated
   NSMutableURLRequest *updatedRequest = [request mutableCopy];
 
@@ -1967,6 +1984,8 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   // a parameter in the query is substituted, each value looked up as its own key,
   // and the search is confined to the query after the first '?' and before any '#'
   NSString *originalURL = url;
+  if (!substituteQuery)
+    subsQueryParams = [NSSet set];
   for (NSString *key in subsQueryParams) {
     NSRegularExpression *regex = ApproovQueryParamRegex(key);
     if (regex == nil) {

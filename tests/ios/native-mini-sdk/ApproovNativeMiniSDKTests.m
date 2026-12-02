@@ -2214,6 +2214,28 @@ static void TestRedirectWithoutRecordDropsApproovTokenAndTrace(void) {
   [session invalidateAndCancel];
 }
 
+// A redirect target's query is the server's: none of its values is looked up as a secure string key or
+// replaced, while the app's own headers are substituted for the protected target (spec 7.3).
+static void TestRedirectTargetQueryIsNotLookedUp(void) {
+  RedirectTestService();
+  ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:caller
+                                                   delegateQueue:nil];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:
+      AppRedirectRequest([NSString stringWithFormat:@"%@/start", TargetURL()], @"GET")];
+  NSString *location =
+      [NSString stringWithFormat:@"%@/final?api_key=query-key&x=1&api_key=query-key", TargetURL()];
+  NSURLRequest *followUp = OfferRedirect(session, task, 302, location, nil);
+  AssertNotNil(followUp, @"The redirect should be followed");
+  AssertEqualObjects(@"api_key=query-key&x=1&api_key=query-key", followUp.URL.query,
+                     @"The query the server sent must not be looked up or replaced");
+  AssertEqualObjects(@"header-secret", [followUp valueForHTTPHeaderField:@"Api-Key"],
+                     @"The app's own header should be substituted for the protected target");
+  [task cancel];
+  [session invalidateAndCancel];
+}
+
 // A redirect is decided by the service mutator its request started with, even if the app installs another
 // mutator before the redirect arrives (spec 6.5).
 static void TestRedirectIsDecidedByTheRequestsMutator(void) {
@@ -3546,6 +3568,7 @@ int main(void) {
       ^{ TestRedirectWithoutRecordDropsApproovTokenAndTrace(); },
       ^{ TestRedirectThatFailsProcessingFailsWithTheApproovError(); },
       ^{ TestRedirectIsDecidedByTheRequestsMutator(); },
+      ^{ TestRedirectTargetQueryIsNotLookedUp(); },
       ^{ TestPinningHookOriginIsNormalised(); },
       ^{ TestRedirectToUnprotectedHostStripsApproovState(); },
       ^{ TestRedirect303ToSameURLIsReprocessedAsGet(); },

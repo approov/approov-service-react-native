@@ -48,6 +48,7 @@ public class EmptyPinsRebuildTest {
     private static final String HOST = "api.example.com";
 
     private MockedStatic<Approov> sdk;
+    private ApproovService service;
     private ApproovService previousLatest;
     private HeldCertificate served;
     private HeldCertificate other;
@@ -61,7 +62,7 @@ public class EmptyPinsRebuildTest {
     @Before
     public void setUp() throws Exception {
         sdk = mockStatic(Approov.class);
-        ApproovService service = mock(ApproovService.class);
+        service = mock(ApproovService.class);
         when(service.isApproovEnabled()).thenReturn(true);
         previousLatest = (ApproovService) latestField().get(null);
         latestField().set(null, service);
@@ -131,12 +132,28 @@ public class EmptyPinsRebuildTest {
     }
 
     @Test
+    public void theSdkPinsAreReadOutsideTheServiceLock() throws Exception {
+        // the JS thread takes the service monitor, so a slow SDK call must not hold it
+        ApproovPinningInterceptor pinning = new ApproovPinningInterceptor();
+        Map<String, List<String>> pins = pinsFor(served);
+        sdk.when(() -> Approov.getPins("public-key-sha256")).thenAnswer(invocation -> {
+            if (Thread.holdsLock(service))
+                throw new AssertionError("the pins were read holding the service lock");
+            return pins;
+        });
+        Interceptor.Chain chain = chain();
+        pinning.intercept(chain);
+        verify(chain, times(1)).proceed(any());
+    }
+
+    @Test
     public void pinsThatCannotBeReadFailTheConnection() throws Exception {
         ApproovPinningInterceptor pinning = new ApproovPinningInterceptor();
         sdk.when(() -> Approov.getPins("public-key-sha256")).thenThrow(new IllegalStateException("sdk failure"));
         Interceptor.Chain chain = chain();
         IOException failure = assertThrows(IOException.class, () -> pinning.intercept(chain));
-        assertTrue(failure instanceof ApproovException);
+        assertTrue(failure instanceof SSLPeerUnverifiedException);
+        assertTrue(failure.getCause() instanceof IllegalStateException);
         verify(chain, never()).proceed(any());
     }
 }

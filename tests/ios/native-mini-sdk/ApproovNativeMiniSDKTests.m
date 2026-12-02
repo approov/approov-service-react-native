@@ -3236,7 +3236,8 @@ static void TestSecureStringFailureSendsStatusName(void) {
 static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"k1\":\"s1\",\"k2\":\"s2\",\"amp\":\"a&admin=1\","
-                              @"\"hash\":\"a#b\",\"accented\":\"caf\\u00e9\",\"del\":\"a\\u007fb\"}");
+                              @"\"hash\":\"a#b\",\"accented\":\"caf\\u00e9\",\"del\":\"a\\u007fb\","
+                              @"\"lead\":\" lead\",\"trail\":\"trail \"}");
   InitializeService(service, nil);
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
   [service addSubstitutionQueryParam:@"key"];
@@ -3266,6 +3267,8 @@ static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
     @[ @"k1", @"s1" ],
     @[ @"accented", @"accented" ],
     @[ @"del", @"del" ],
+    @[ @"lead", @"lead" ],
+    @[ @"trail", @"trail" ],
   ];
   for (NSArray<NSString *> *item in headers) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]];

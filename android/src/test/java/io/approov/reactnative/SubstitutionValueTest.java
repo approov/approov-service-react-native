@@ -56,6 +56,26 @@ public class SubstitutionValueTest {
     }
 
     @Test
+    public void aHeaderValueWhoseEndsWouldBeTrimmedLeavesThePlaceholder() throws Exception {
+        fixture.addSubstitutionHeader("Api-Key", "Bearer ");
+        fixture.addSubstitutionHeader("Other-Key", "");
+        for (String value : new String[] { "trail ", "trail\t" }) {
+            secureString("header-key", value);
+            Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/x", "Api-Key",
+                    "Bearer header-key"));
+            assertEquals(value, "Bearer header-key", sent.header("Api-Key"));
+        }
+        // a space after the prefix is inside the value, which a header carries unchanged
+        secureString("header-key", " lead");
+        Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/x", "Api-Key",
+                "Bearer header-key"));
+        assertEquals("Bearer  lead", sent.header("Api-Key"));
+        // with no prefix it is at the start of the value
+        sent = fixture.send(InterceptorFixture.get("https://api.example.com/x", "Other-Key", "header-key"));
+        assertEquals("header-key", sent.header("Other-Key"));
+    }
+
+    @Test
     public void everyOccurrenceOfAQueryParameterIsSubstituted() throws Exception {
         fixture.addSubstitutionQueryParam("key");
         secureString("k1", "s1");

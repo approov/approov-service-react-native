@@ -369,7 +369,7 @@ public class ApproovInterceptor implements Interceptor {
                 String secureString = secureStringValue(substitute, approovResults);
                 String failureStatus = failureStatusValue(approovResults);
                 if (secureString != null) {
-                    if (!ApproovService.isSafeHeaderValue(secureString)) {
+                    if (!ApproovService.isCarriedInHeader(prefix + secureString)) {
                         // a value a header cannot carry leaves the placeholder and is never logged
                         ApproovService.log(ApproovService.LOG_WARN, TAG, "secure string not substituted in header "
                                 + header + ": invalid character in value, placeholder left");

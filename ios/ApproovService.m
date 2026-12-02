@@ -1421,15 +1421,23 @@ static NSRegularExpression *ApproovQueryParamRegex(NSString *key) {
 
 /**
  * Determines if a header carries a value unchanged: only tab and printable
- * ASCII (spec 1.4).
+ * ASCII (spec 1.4), and no space or tab at either end.
  *
- * @param value is the value
+ * @param value is the whole header value, after any required prefix
  * @return YES if a header carries the value unchanged
  */
 static BOOL ApproovIsSafeHeaderValue(NSString *value) {
   for (NSUInteger i = 0; i < value.length; i++) {
     unichar c = [value characterAtIndex:i];
     if ((c != '\t') && ((c < 0x20) || (c > 0x7e)))
+      return NO;
+  }
+  // a space or tab at either end is stripped by the receiver (RFC 9110
+  // section 5.5), so the value would not arrive unchanged
+  if (value.length > 0) {
+    unichar first = [value characterAtIndex:0];
+    unichar last = [value characterAtIndex:value.length - 1];
+    if ((first == ' ') || (first == '\t') || (last == ' ') || (last == '\t'))
       return NO;
   }
   return YES;
@@ -1948,7 +1956,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
       NSString *secureString = result.secureString;
       if (shouldSubstitute && (secureString.length > 0)) {
-        if (!ApproovIsSafeHeaderValue(secureString)) {
+        if (!ApproovIsSafeHeaderValue([prefix stringByAppendingString:secureString])) {
           // a value a header cannot carry leaves the placeholder and is never logged
           ApproovLogW(@"secure string not substituted in header %@: invalid character in value, "
                       @"placeholder left", header);

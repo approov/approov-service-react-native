@@ -1774,6 +1774,23 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
+     * Determines if a header carries a whole value unchanged: only tab and printable ASCII, and no
+     * space or tab at either end, which OkHttp trims and a receiver strips (RFC 9110 section 5.5).
+     *
+     * @param value is the whole header value, after any required prefix
+     * @return true if a header carries the value unchanged
+     */
+    static boolean isCarriedInHeader(String value) {
+        if (!isSafeHeaderValue(value))
+            return false;
+        if (value.isEmpty())
+            return true;
+        char first = value.charAt(0);
+        char last = value.charAt(value.length() - 1);
+        return (first != ' ') && (first != '\t') && (last != ' ') && (last != '\t');
+    }
+
+    /**
      * Determines if a URL carries a secure string unchanged in the given occurrence of a query
      * parameter, reading it back from the query as OkHttp stores it (spec 1.4). A value OkHttp drops
      * characters from, or one that changes the structure of the URL, such as one holding "&" or "#",

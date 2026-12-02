@@ -25,8 +25,6 @@ import io.approov.internal.reactnative.bouncycastle.asn1.ASN1Sequence;
 
 import java.io.IOException;
 import java.math.BigInteger;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -286,7 +284,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      * @return the factory, or null if none applies
      */
     private SignatureParametersFactory factoryFor(OkHttpComponentProvider provider) {
-        SignatureParametersFactory factory = hostFactories.get(provider.getAuthority());
+        SignatureParametersFactory factory = hostFactories.get(provider.getHost());
         return (factory != null) ? factory : defaultFactory;
     }
 
@@ -981,8 +979,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         private HttpUrl okURL;
 
-        private URI jURI;
-
         /**
          * Constructs an instance of {@code OkHttpComponentProvider}.
          *
@@ -991,7 +987,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         OkHttpComponentProvider(Request request) {
             this.request = request;
             this.okURL = request.url();
-            this.jURI = okURL.uri();
         }
 
         public Request getRequest() {
@@ -1001,7 +996,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         public void setRequest(Request request) {
             this.request = request;
             this.okURL = request.url();
-            this.jURI = okURL.uri();
         }
 
         @Override
@@ -1009,9 +1003,20 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             return request.method();
         }
 
+        // the host of the request, without a port, which selects a host factory
+        String getHost() {
+            return okURL.host();
+        }
+
         @Override
         public String getAuthority() {
-            return okURL.host();
+            // the host, which OkHttp keeps in lowercase, and any port that is not the default of the
+            // scheme (RFC 9421 section 2.2.3)
+            String host = okURL.host();
+            String authority = (host.indexOf(':') >= 0) ? "[" + host + "]" : host;
+            if (okURL.port() != HttpUrl.defaultPort(okURL.scheme()))
+                authority += ":" + okURL.port();
+            return authority;
         }
 
         @Override
@@ -1021,30 +1026,20 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         @Override
         public String getTargetUri() {
-            String rawPath = jURI.getRawPath();
-            if (rawPath != null && !rawPath.isEmpty()) {
-                return jURI.toString();
-            }
-            try {
-                return new URI(
-                        jURI.getScheme(),
-                        jURI.getRawAuthority(),
-                        "/",
-                        jURI.getRawQuery(),
-                        jURI.getRawFragment()).toString();
-            } catch (URISyntaxException e) {
-                return jURI.toString();
-            }
+            // the URL as OkHttp sends it, which never has a default port, without the fragment, which
+            // is never sent; it is not parsed again, as java.net.URI re-encodes characters OkHttp
+            // sends as they are (spec 3.3 and 3.7)
+            String url = okURL.toString();
+            String fragment = okURL.encodedFragment();
+            if (fragment != null)
+                url = url.substring(0, url.length() - fragment.length() - 1);
+            return url;
         }
 
         @Override
         public String getRequestTarget() {
-            String path = getPath();
-            String reqt = path;
-            if (jURI.getRawQuery() != null) {
-                reqt += "?" + okURL.encodedQuery();
-            }
-            return reqt;
+            String query = okURL.encodedQuery();
+            return (query == null) ? getPath() : getPath() + "?" + query;
         }
 
         @Override
@@ -1058,7 +1053,10 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         @Override
         public String getQuery() {
-            return okURL.encodedQuery();
+            // the query with its leading "?", which is the only value for a request without a query
+            // (RFC 9421 section 2.2.7)
+            String query = okURL.encodedQuery();
+            return (query == null) ? "?" : "?" + query;
         }
 
         @Override

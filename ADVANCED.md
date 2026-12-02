@@ -353,7 +353,7 @@ await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.PROCEED_
 | `PROCEED_IF_UNAVAILABLE` | Proceed only when the Approov service itself is unavailable (`NO_APPROOV_SERVICE`). Note this is not the offline case: a device without connectivity yields `NO_NETWORK`, which this preset blocks — add `ReturnDecision.NO_NETWORK` to the mask if you also want to tolerate offline devices. |
 | `PROCEED_DEV_CLEARTEXT` | Proceed on `BAD_URL` (non-`https` traffic, e.g. Metro dev servers). The request goes out as the app wrote it, with no Approov header and no signature. Development only. |
 
-**What "proceed" sends on a failure status.** On any tolerated failure status nothing Approov-derived is available: there is no Approov token (it is only added on `SUCCESS`), and no substituted secrets or API keys (each substitution requires its own fetch from the Approov service, which just failed). Proceeding therefore never leaks credentials — the request goes out without them. The only difference from the default mutator's behaviour on `NO_APPROOV_SERVICE` (which forwards the raw request untouched) is that a proceeding policy mutator still runs the request pipeline, so HTTP Message Signing with the local install key is still applied (unless `{ sign: false }`). A `BAD_URL` request, or any request that is not `https`, is the exception. It goes out exactly as the app wrote it, with no token header, no trace header and no signature.
+**What "proceed" sends on a failure status.** A request that proceeds after a failed token fetch has no Approov token and no secure strings. The token header holds only the prefix, or the status name with `setUseApproovStatusIfNoToken(true)`. The trace ID header is added when the SDK gives a trace ID. Every placeholder stays as the app wrote it. The default mutator sends the request unsigned, while a policy mutator installed with `setServiceMutatorType` also signs it, unless you pass `{ sign: false }`. A request to a host that is not an Approov API domain goes out unchanged. A `BAD_URL` request, or any request that is not `https`, goes out exactly as the app wrote it, with no token header, no trace header and no signature.
 
 **Full control: build a raw bitmask.**
 
@@ -581,7 +581,7 @@ ApproovServiceMutatorBridge.shared.serviceMutator =
 
 ### Customizing Mutators with Message Signing
 
-Since `ApproovDefaultMessageSigning` is the default mutator, you must ensure that your custom mutator continues to invoke the message signer. If you want custom logic (like enforcing tokens), you pass the message signer into your custom mutator so they compose together.
+The default mutator does not sign requests. To make your own decisions and sign the requests too, pass the message signer into your custom mutator so they compose together. For the standard decisions, `ApproovDefaultMessageSigning.combined` does this for you (see above).
 
 Below are examples of how to implement and register a custom mutator that enforces tokens and simultaneously preserves message signing.
 

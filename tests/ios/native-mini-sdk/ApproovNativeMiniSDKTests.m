@@ -3237,7 +3237,8 @@ static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"k1\":\"s1\",\"k2\":\"s2\",\"amp\":\"a&admin=1\","
                               @"\"hash\":\"a#b\",\"accented\":\"caf\\u00e9\",\"del\":\"a\\u007fb\","
-                              @"\"lead\":\" lead\",\"trail\":\"trail \"}");
+                              @"\"lead\":\" lead\",\"trail\":\"trail \"},"
+                              @"\"fetchSecureString\":[{\"key\":\"rejected-key\",\"status\":\"REJECTED\"}]");
   InitializeService(service, nil);
   [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
   [service addSubstitutionQueryParam:@"key"];
@@ -3262,6 +3263,12 @@ static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
       [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]]];
   AssertEqualObjects(@"key=s1", result.request.URL.query, @"the query before the fragment must be substituted");
   AssertEqualObjects(@"key=k2", result.request.URL.fragment, @"the fragment must not be searched");
+
+  // a failed fetch would write its status, so this shows whether the fragment was searched
+  url = [NSString stringWithFormat:@"%@#frag?key=rejected-key", TargetURL()];
+  result = [service interceptRequest:[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]]];
+  AssertEqualObjects(@"frag?key=rejected-key", result.request.URL.fragment,
+                     @"a ? inside the fragment must not start a query");
 
   NSArray<NSArray<NSString *> *> *headers = @[
     @[ @"k1", @"s1" ],

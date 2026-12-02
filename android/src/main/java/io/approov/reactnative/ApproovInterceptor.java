@@ -403,7 +403,10 @@ public class ApproovInterceptor implements Interceptor {
             String queryKey = entry.getKey();
             Pattern pattern = entry.getValue();
             int occurrence = 0;
-            int from = currentURL.indexOf('?');
+            // a '?' after the first '#' is in the fragment, so the URL has no query
+            int queryAt = currentURL.indexOf('?');
+            int fragmentAt = currentURL.indexOf('#');
+            int from = ((fragmentAt >= 0) && (queryAt > fragmentAt)) ? -1 : queryAt;
             while (from >= 0) {
                 int hash = currentURL.indexOf('#', from);
                 Matcher matcher = pattern.matcher(currentURL);

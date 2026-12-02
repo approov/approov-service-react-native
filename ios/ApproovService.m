@@ -2003,7 +2003,12 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
                 withMessage:@"Approov query parameter substitution regex error"];
     }
     NSUInteger occurrence = 0;
-    NSUInteger from = [url rangeOfString:@"?"].location;
+    // a '?' after the first '#' is in the fragment, so the URL has no query
+    NSUInteger queryAt = [url rangeOfString:@"?"].location;
+    NSUInteger fragmentAt = [url rangeOfString:@"#"].location;
+    NSUInteger from = ((fragmentAt != NSNotFound) && (queryAt != NSNotFound) && (queryAt > fragmentAt))
+                          ? NSNotFound
+                          : queryAt;
     while (from != NSNotFound) {
       NSRange hash = [url rangeOfString:@"#" options:0 range:NSMakeRange(from, url.length - from)];
       NSUInteger end = (hash.location == NSNotFound) ? url.length : hash.location;

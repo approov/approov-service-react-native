@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 
 import com.criticalblue.approovsdk.Approov;
 
@@ -132,5 +133,15 @@ public class SubstitutionValueTest {
         Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/x?key=k1#key=k2", null, null));
         assertEquals("key=s1", sent.url().encodedQuery());
         assertEquals("key=k2", sent.url().encodedFragment());
+    }
+
+    @Test
+    public void aQuestionMarkInTheFragmentStartsNoQuery() throws Exception {
+        fixture.addSubstitutionQueryParam("key");
+        fixture.secureStringStatus(Approov.TokenFetchStatus.REJECTED);
+        Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/x#frag?key=k1", null, null));
+        assertNull(sent.url().encodedQuery());
+        assertEquals("frag?key=k1", sent.url().encodedFragment());
+        fixture.sdk.verify(() -> Approov.fetchSecureStringAndWait(anyString(), any()), never());
     }
 }

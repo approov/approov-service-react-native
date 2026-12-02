@@ -503,7 +503,18 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         }
         // generate and add a message signature
         OkHttpComponentProvider provider = new OkHttpComponentProvider(request);
-        SignatureParameters params = buildSignatureParameters(provider, changes);
+        SignatureParameters params;
+        try {
+            params = buildSignatureParameters(provider, changes);
+        } catch (IllegalStateException e) {
+            // a required body digest that cannot be created is the app's configuration error, so
+            // it fails the request
+            throw e;
+        } catch (RuntimeException e) {
+            // any other failure, such as in a custom factory, sends the request unsigned
+            return proceedUnsigned(request,
+                    "Message signing: the signature parameters were not created. The request is sent unsigned.", e);
+        }
         if (params == null) {
             // No sig to be added to the request; return the original request.
             return request;
@@ -690,7 +701,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         protected boolean addApproovTraceIDHeader;
         // Lists the headers to add to the message signature if they are present in the
         // request. (Non-optional headers should be added to the base parameters).
-        protected List<String> optionalHeaders;
+        protected List<String> optionalHeaders = new ArrayList<>();
 
         /**
          * Sets the base parameters for the factory. The base parameters are copied for

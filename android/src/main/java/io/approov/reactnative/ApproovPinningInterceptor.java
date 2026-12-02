@@ -71,8 +71,15 @@ public final class ApproovPinningInterceptor implements Interceptor {
         if (issued != null)
             request = issued.stripIfOtherOrigin(request);
 
-        // the pinning decision comes from the mutator the request started with
-        if (!ApproovService.mutatorFor(request).handlePinningShouldProcessRequest(request))
+        // the pinning decision comes from the mutator the request started with; the hook declares no
+        // checked exception, so a runtime exception from it fails only this request
+        boolean pin;
+        try {
+            pin = ApproovService.mutatorFor(request).handlePinningShouldProcessRequest(request);
+        } catch (RuntimeException e) {
+            throw ApproovService.mutatorFailure("handlePinningShouldProcessRequest", e);
+        }
+        if (!pin)
             return chain.proceed(request);
         if (!request.url().isHttps())
             return chain.proceed(request);

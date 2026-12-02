@@ -400,17 +400,35 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
+     * Converts a runtime exception thrown by a service mutator hook into the layer's network
+     * exception and logs it at error level, naming the hook. OkHttp rethrows an unchecked exception
+     * from an interceptor on its dispatcher thread, which ends the app, so the exception must fail
+     * only the request. Only the exception class is logged, as a message can quote a header value.
+     *
+     * @param hook is the name of the hook that failed
+     * @param e is the exception the hook threw
+     * @return the exception that fails the request, with the original as its cause
+     */
+    static ApproovException mutatorFailure(String hook, RuntimeException e) {
+        String message = "ApproovServiceMutator." + hook + " failed: " + e.getClass().getName();
+        log(LOG_ERROR, TAG, message);
+        return new ApproovException(message, e);
+    }
+
+    /**
      * Calls a hook of the installed service mutator on the request path. An exception raised by a
      * standard decision may be ignored, in which case null is returned. This is used where the
      * standard decisions never abort a request but an app's own hook may, such as for a token
-     * fetch failure for a host that is not an Approov API domain.
+     * fetch failure for a host that is not an Approov API domain. A runtime exception from the hook
+     * fails the request (see mutatorFailure).
      *
+     * @param hook is the name of the hook, for the log
      * @param call is the call into the mutator
      * @param ignoreStandard is true if an exception raised by a standard decision is to be ignored
      * @return the result of the hook, or null if an exception raised by a standard decision was ignored
-     * @throws ApproovException if the hook throws one that is not ignored
+     * @throws ApproovException if the hook throws one that is not ignored, or a runtime exception
      */
-    static <T> T callMutator(MutatorHook<T> call, boolean ignoreStandard) throws ApproovException {
+    static <T> T callMutator(String hook, MutatorHook<T> call, boolean ignoreStandard) throws ApproovException {
         Set<Throwable> previous = standardDecisions.get();
         Set<Throwable> made = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
         standardDecisions.set(made);
@@ -420,6 +438,8 @@ public class ApproovService extends ReactContextBaseJavaModule {
             if (ignoreStandard && made.contains(e))
                 return null;
             throw e;
+        } catch (RuntimeException e) {
+            throw mutatorFailure(hook, e);
         } finally {
             if (previous == null)
                 standardDecisions.remove();

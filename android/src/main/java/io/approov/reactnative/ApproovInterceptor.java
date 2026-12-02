@@ -116,8 +116,18 @@ public class ApproovInterceptor implements Interceptor {
         // sends again from its response, keeps the mutator it was first processed with
         ApproovServiceMutator mutator = ApproovService.mutatorFor(request);
 
-        // proceed with the rest of the chain
-        Request protectedRequest = protect(request, mutator);
+        // proceed with the rest of the chain; OkHttp rethrows an unchecked exception from an
+        // interceptor on its dispatcher thread, which ends the app, so one from the SDK or from
+        // building the request fails only this request. Only the class is named, as OkHttp quotes
+        // a header value it refuses.
+        Request protectedRequest;
+        try {
+            protectedRequest = protect(request, mutator);
+        } catch (RuntimeException e) {
+            String message = "Approov processing failed: " + e.getClass().getName();
+            ApproovService.log(ApproovService.LOG_ERROR, TAG, message);
+            throw new ApproovException(message, e);
+        }
         if (protectedRequest.tag(ApproovServiceMutator.class) != mutator)
             protectedRequest = protectedRequest.newBuilder().tag(ApproovServiceMutator.class, mutator).build();
         return chain.proceed(protectedRequest);
@@ -169,7 +179,9 @@ public class ApproovInterceptor implements Interceptor {
 
         // check if we should intercept this request
         try {
-            if (!mutator.handleInterceptorShouldProcessRequest(approovService, request))
+            Request appRequest = request;
+            if (!ApproovService.callMutator("handleInterceptorShouldProcessRequest",
+                    () -> mutator.handleInterceptorShouldProcessRequest(approovService, appRequest), false))
                 return request;
         } catch (ApproovException e) {
             throw new IOException(e);
@@ -234,7 +246,7 @@ public class ApproovInterceptor implements Interceptor {
         if (failure && !ApproovService.isApproovApiHost(host)) {
             Approov.TokenFetchResult tokenResults = approovResults;
             try {
-                Boolean decision = ApproovService.callMutator(
+                Boolean decision = ApproovService.callMutator("handleInterceptorFetchTokenResult",
                         () -> mutator.handleInterceptorFetchTokenResult(approovService, tokenResults, url), true);
                 if (decision == null)
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch abort ignored for " + host
@@ -254,7 +266,9 @@ public class ApproovInterceptor implements Interceptor {
         boolean secretsOnly = (tokenStatus == Approov.TokenFetchStatus.UNPROTECTED_URL);
         boolean proceedWithHeaders;
         try {
-            proceedWithHeaders = mutator.handleInterceptorFetchTokenResult(approovService, approovResults, url);
+            Approov.TokenFetchResult tokenResults = approovResults;
+            proceedWithHeaders = ApproovService.callMutator("handleInterceptorFetchTokenResult",
+                    () -> mutator.handleInterceptorFetchTokenResult(approovService, tokenResults, url), false);
         } catch (ApproovException e) {
             throw new IOException(e);
         }
@@ -344,8 +358,10 @@ public class ApproovInterceptor implements Interceptor {
                 // decision not to substitute
                 boolean substitute;
                 try {
-                    substitute = mutator.handleInterceptorHeaderSubstitutionResult(approovService, approovResults,
-                            header);
+                    Approov.TokenFetchResult headerResults = approovResults;
+                    substitute = ApproovService.callMutator("handleInterceptorHeaderSubstitutionResult",
+                            () -> mutator.handleInterceptorHeaderSubstitutionResult(approovService, headerResults,
+                                    header), false);
                 } catch (ApproovException e) {
                     throw new IOException(e);
                 }
@@ -399,8 +415,10 @@ public class ApproovInterceptor implements Interceptor {
                 // decision not to substitute
                 boolean substitute;
                 try {
-                    substitute = mutator.handleInterceptorQueryParamSubstitutionResult(approovService,
-                            approovResults, queryKey);
+                    Approov.TokenFetchResult queryResults = approovResults;
+                    substitute = ApproovService.callMutator("handleInterceptorQueryParamSubstitutionResult",
+                            () -> mutator.handleInterceptorQueryParamSubstitutionResult(approovService,
+                                    queryResults, queryKey), false);
                 } catch (ApproovException e) {
                     throw new IOException(e);
                 }
@@ -443,6 +461,8 @@ public class ApproovInterceptor implements Interceptor {
             // strict signing failures (unsupported algorithm, required body digest) must
             // fail closed as a clean network error rather than an unchecked crash
             throw new IOException(e);
+        } catch (RuntimeException e) {
+            throw ApproovService.mutatorFailure("handleInterceptorProcessedRequest", e);
         }
 
         return request;

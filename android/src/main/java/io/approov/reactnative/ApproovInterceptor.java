@@ -368,9 +368,15 @@ public class ApproovInterceptor implements Interceptor {
                 String secureString = secureStringValue(substitute, approovResults);
                 String failureStatus = failureStatusValue(approovResults);
                 if (secureString != null) {
-                    // substitute the header
-                    request = request.newBuilder().header(header, prefix + secureString).build();
-                    substitutedHeaders.add(header);
+                    if (!ApproovService.isSafeHeaderValue(secureString)) {
+                        // a value a header cannot carry leaves the placeholder and is never logged
+                        ApproovService.log(ApproovService.LOG_WARN, TAG, "secure string not substituted in header "
+                                + header + ": invalid character in value, placeholder left");
+                    } else {
+                        // substitute the header
+                        request = request.newBuilder().header(header, prefix + secureString).build();
+                        substitutedHeaders.add(header);
+                    }
                 } else if (failureStatus != null) {
                     // the failure status replaces the placeholder, after any required prefix
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
@@ -385,26 +391,35 @@ public class ApproovInterceptor implements Interceptor {
             }
         }
 
-        // we now deal with any query parameter substitutions
-        String currentURL = request.url().toString();
+        // we now deal with any query parameter substitutions; every occurrence of a parameter in the
+        // query is substituted, each value looked up as its own key, and the search is confined to the
+        // query after the first '?' and before any '#'
+        String originalURL = request.url().toString();
+        String currentURL = originalURL;
         List<String> substitutedQueryParams = new ArrayList<>();
         Map<String, Pattern> queryParams = approovService.getSubstitutionQueryParams();
         for (Map.Entry<String, Pattern> entry : queryParams.entrySet()) {
             String queryKey = entry.getKey();
             Pattern pattern = entry.getValue();
-            Matcher matcher = pattern.matcher(currentURL);
-            if (matcher.find()) {
+            int occurrence = 0;
+            int from = currentURL.indexOf('?');
+            while (from >= 0) {
+                int hash = currentURL.indexOf('#', from);
+                Matcher matcher = pattern.matcher(currentURL);
+                matcher.region(from, (hash < 0) ? currentURL.length() : hash);
+                if (!matcher.find())
+                    break;
                 // the placeholder is left if the request may not receive secure strings
                 if (undelivered != null) {
                     logPlaceholderLeft(undeliveredWarns, "secure string not substituted in query parameter "
                             + queryKey + ": " + undelivered + ", placeholder left");
-                    continue;
+                    break;
                 }
 
-                // we have found an occurrence of the query parameter to be replaced so we look
-                // up the existing
+                // we have found an occurrence of the query parameter to be replaced so we look up its
                 // value as a key for a secure string
-                // Note: we can only support one occurrence of the query parameter
+                int start = matcher.start(1);
+                from = matcher.end(1);
                 String queryValue = matcher.group(1);
                 approovResults = Approov.fetchSecureStringAndWait(queryValue, null);
                 ApproovService.recordLastARC(approovResults);
@@ -425,26 +440,37 @@ public class ApproovInterceptor implements Interceptor {
                 String secureString = secureStringValue(substitute, approovResults);
                 String failureStatus = failureStatusValue(approovResults);
                 if (secureString != null) {
-                    // substitute the query parameter
-                    currentURL = new StringBuilder(currentURL).replace(matcher.start(1),
-                            matcher.end(1), secureString).toString();
-                    request = request.newBuilder().url(currentURL).build();
-                    substitutedQueryParams.add(queryKey);
+                    // substitute this occurrence and read it back from the URL as OkHttp stores it,
+                    // leaving the placeholder if OkHttp would not carry the value unchanged; the
+                    // value is never logged
+                    String candidateURL = new StringBuilder(currentURL).replace(start, from, secureString)
+                            .toString();
+                    if (ApproovService.isCarriedInQuery(candidateURL, pattern, occurrence, secureString)) {
+                        currentURL = candidateURL;
+                        from = start + secureString.length();
+                        if (!substitutedQueryParams.contains(queryKey))
+                            substitutedQueryParams.add(queryKey);
+                    } else {
+                        ApproovService.log(ApproovService.LOG_WARN, TAG, "secure string not substituted in query "
+                                + "parameter " + queryKey + ": value cannot be carried in the URL, placeholder left");
+                    }
                 } else if (failureStatus != null) {
-                    // the failure status replaces the placeholder
+                    // the failure status replaces this occurrence of the placeholder
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
                             + "parameter " + queryKey + ": secure string fetch status " + failureStatus
                             + fetchDiagnostics(approovResults) + ", status sent in its place");
-                    currentURL = new StringBuilder(currentURL).replace(matcher.start(1),
-                            matcher.end(1), failureStatus).toString();
-                    request = request.newBuilder().url(currentURL).build();
+                    currentURL = new StringBuilder(currentURL).replace(start, from, failureStatus).toString();
+                    from = start + failureStatus.length();
                 } else {
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
                             + "parameter " + queryKey + ": secure string fetch status " + approovResults.getStatus()
                             + ", placeholder left");
                 }
+                occurrence++;
             }
         }
+        if (!currentURL.equals(originalURL))
+            request = request.newBuilder().url(currentURL).build();
 
         // allow the mutator to perform any final modifications to the request,
         // including signing

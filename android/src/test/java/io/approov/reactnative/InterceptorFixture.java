@@ -105,7 +105,7 @@ final class InterceptorFixture implements AutoCloseable {
 
     // adds a substitution query parameter, with the pattern the service uses
     void addSubstitutionQueryParam(String key) {
-        substitutionQueryParams.put(key, Pattern.compile("[\\?&]" + key + "=([^&;]+)"));
+        substitutionQueryParams.put(key, ApproovService.substitutionQueryPattern(key));
     }
 
     /**

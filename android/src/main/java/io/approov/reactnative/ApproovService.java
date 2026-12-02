@@ -44,6 +44,7 @@ import com.facebook.react.modules.network.CookieJarContainer;
 import com.facebook.react.modules.network.CustomClientBuilder;
 import com.facebook.react.modules.network.ReactCookieJarContainer;
 
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Interceptor;
 import okhttp3.CertificatePinner;
@@ -77,6 +78,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -1734,12 +1736,94 @@ public class ApproovService extends ReactContextBaseJavaModule {
     @ReactMethod
     public synchronized void addSubstitutionQueryParam(String key) {
         try {
-            Pattern pattern = Pattern.compile("[\\?&]" + key + "=([^&;]+)");
+            Pattern pattern = substitutionQueryPattern(key);
             substitutionQueryParams.put(key, pattern);
             log(LOG_DEBUG, TAG, "addSubstitutionQueryParam " + key);
         } catch (PatternSyntaxException e) {
             log(LOG_ERROR, TAG, "addSubstitutionQueryParam " + key + " error: " + e.getMessage());
         }
+    }
+
+    /**
+     * Builds the pattern that finds a substitution query parameter and its value in a URL. The key is
+     * matched as a literal string, so that a key such as "a.b" never matches another parameter.
+     *
+     * @param key is the query parameter key name
+     * @return the pattern, whose group 1 is the value
+     */
+    static Pattern substitutionQueryPattern(String key) {
+        return Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]+)");
+    }
+
+    /**
+     * Determines if a header can carry a value unchanged: only tab and printable ASCII (spec 1.4).
+     * OkHttp refuses any other character with an exception that quotes the value.
+     *
+     * @param value is the value
+     * @return true if a header carries the value unchanged
+     */
+    static boolean isSafeHeaderValue(String value) {
+        if (value == null)
+            return true;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c != '\t') && ((c < 0x20) || (c > 0x7e)))
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * Determines if a URL carries a secure string unchanged in the given occurrence of a query
+     * parameter, reading it back from the query as OkHttp stores it (spec 1.4). A value OkHttp drops
+     * characters from, or one that changes the structure of the URL, such as one holding "&" or "#",
+     * is not carried unchanged.
+     *
+     * @param url is the URL with the secure string substituted
+     * @param pattern is the pattern of the query parameter
+     * @param occurrence is the index of the occurrence of the parameter that was substituted
+     * @param secureString is the secure string
+     * @return true if the URL carries the secure string as it is or percent-encoded
+     */
+    static boolean isCarriedInQuery(String url, Pattern pattern, int occurrence, String secureString) {
+        HttpUrl parsed = HttpUrl.parse(url);
+        if ((parsed == null) || (parsed.encodedQuery() == null))
+            return false;
+        Matcher stored = pattern.matcher("?" + parsed.encodedQuery());
+        String value = null;
+        for (int i = 0; i <= occurrence; i++) {
+            if (!stored.find())
+                return false;
+            value = stored.group(1);
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20) || (c > 0x7e))
+                return false;
+        }
+        return value.equals(secureString) || secureString.equals(percentDecode(value));
+    }
+
+    // decodes a percent-encoded UTF-8 value, or returns null if it is not validly encoded
+    private static String percentDecode(String value) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '%') {
+                if (i + 2 >= value.length())
+                    return null;
+                int high = Character.digit(value.charAt(i + 1), 16);
+                int low = Character.digit(value.charAt(i + 2), 16);
+                if ((high < 0) || (low < 0))
+                    return null;
+                bytes.write((high << 4) | low);
+                i += 2;
+            } else {
+                byte[] encoded = String.valueOf(c).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                bytes.write(encoded, 0, encoded.length);
+            }
+        }
+        return new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /**

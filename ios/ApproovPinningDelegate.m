@@ -238,7 +238,7 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   }
 
   for (NSString *key in @[ kApproovPreRequestHeadersKey, kApproovPreRequestURLKey,
-                           kApproovAppliedHeadersKey, kApproovAppliedURLKey ])
+                           kApproovAppliedHeadersKey, kApproovAppliedURLKey, kApproovMutatorKey ])
     [NSURLProtocol removePropertyForKey:key inRequest:followUp];
   return followUp;
 }

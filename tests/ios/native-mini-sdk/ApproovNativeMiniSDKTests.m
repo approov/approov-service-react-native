@@ -2236,6 +2236,22 @@ static void TestRedirectTargetQueryIsNotLookedUp(void) {
   [session invalidateAndCancel];
 }
 
+// Undoing what Approov applied also drops the record of the mutator that processed the request, so a
+// copy of the request sent again is never decided by that mutator.
+static void TestUndoDropsTheMutatorRecord(void) {
+  NSString *key = @"io.approov.reactnative.approovMutator";
+  NSURLRequest *original = [NSURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]];
+  NSMutableURLRequest *processed = [original mutableCopy];
+  [processed setValue:@"token" forHTTPHeaderField:@"Approov-Token"];
+  [PinningURLSessionDelegate recordPreApproovRequest:original
+                                  onProcessedRequest:processed
+                                             mutator:[[ApproovServiceMutatorBridge shared] mutatorSnapshot]];
+  AssertNotNil([NSURLProtocol propertyForKey:key inRequest:processed], @"The record should name the mutator");
+  NSURLRequest *undone = [PinningURLSessionDelegate requestByUndoingRecordedApproovChangesIn:processed];
+  AssertNil([NSURLProtocol propertyForKey:key inRequest:undone], @"Undoing should drop the mutator record");
+  AssertNil([undone valueForHTTPHeaderField:@"Approov-Token"], @"Undoing should take the token back out");
+}
+
 // A redirect is decided by the service mutator its request started with, even if the app installs another
 // mutator before the redirect arrives (spec 6.5).
 static void TestRedirectIsDecidedByTheRequestsMutator(void) {
@@ -3578,6 +3594,7 @@ int main(void) {
       ^{ TestRedirectWithoutRecordDropsApproovTokenAndTrace(); },
       ^{ TestRedirectThatFailsProcessingFailsWithTheApproovError(); },
       ^{ TestRedirectIsDecidedByTheRequestsMutator(); },
+      ^{ TestUndoDropsTheMutatorRecord(); },
       ^{ TestRedirectTargetQueryIsNotLookedUp(); },
       ^{ TestPinningHookOriginIsNormalised(); },
       ^{ TestRedirectToUnprotectedHostStripsApproovState(); },

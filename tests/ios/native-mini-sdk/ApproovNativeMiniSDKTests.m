@@ -487,11 +487,10 @@ static void TestStatusMethodsDifferentiateInitializedAndEnabled(void) {
 static void TestUninitializedServiceCallsRejectProperly(void) {
   ApproovService *service = FreshService();
 
-  NSDictionary *precheckRejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+  // precheck is obsolete and does nothing, so it resolves also before initialization
+  AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service precheck:resolve rejecter:reject];
   });
-  AssertEqualObjects(@"approov_error", precheckRejected[@"code"], @"Uninitialized precheck should reject with approov_error");
-  AssertEqualObjects(@"Approov is not initialized", precheckRejected[@"message"], @"Message should state not initialized");
 
   NSDictionary *fetchTokenRejected = AwaitRejected(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
     [service fetchToken:@"example.com" resolver:resolve rejecter:reject];
@@ -1857,9 +1856,19 @@ static NSMutableURLRequest *AppRedirectRequest(NSString *url, NSString *method) 
 // and NSURLProtocol properties carried over, with the new URL and method, and
 // the body dropped when the method becomes GET. Returns the request the
 // delegate completes with, failing if it never completes.
+static NSURLRequest *OfferRedirectFrom(NSURLSession *session, NSURLSessionTask *task, NSURLRequest *from,
+                                       NSInteger status, NSString *location, NSString *method);
+
 static NSURLRequest *OfferRedirect(NSURLSession *session, NSURLSessionTask *task, NSInteger status,
                                    NSString *location, NSString *method) {
-  NSMutableURLRequest *redirect = [task.currentRequest mutableCopy];
+  return OfferRedirectFrom(session, task, task.currentRequest, status, location, method);
+}
+
+// Offers a redirect built from the given request, as URLSession builds the
+// next hop from the request it sent last.
+static NSURLRequest *OfferRedirectFrom(NSURLSession *session, NSURLSessionTask *task, NSURLRequest *from,
+                                       NSInteger status, NSString *location, NSString *method) {
+  NSMutableURLRequest *redirect = [from mutableCopy];
   redirect.URL = [NSURL URLWithString:location];
   if (method != nil && ![method isEqualToString:redirect.HTTPMethod]) {
     redirect.HTTPMethod = method;
@@ -1867,7 +1876,7 @@ static NSURLRequest *OfferRedirect(NSURLSession *session, NSURLSessionTask *task
     [redirect setValue:nil forHTTPHeaderField:@"Content-Type"];
   }
   NSHTTPURLResponse *response =
-      [[NSHTTPURLResponse alloc] initWithURL:task.currentRequest.URL
+      [[NSHTTPURLResponse alloc] initWithURL:from.URL
                                   statusCode:status
                                  HTTPVersion:@"HTTP/1.1"
                                 headerFields:@{@"Location": location}];
@@ -2215,7 +2224,7 @@ static void TestRedirectWithoutRecordDropsApproovTokenAndTrace(void) {
 }
 
 // A redirect target's query is the server's: none of its values is looked up as a secure string key or
-// replaced, while the app's own headers are substituted for the protected target (spec 7.3).
+// replaced, while the app's own headers are substituted for the protected target.
 static void TestRedirectTargetQueryIsNotLookedUp(void) {
   RedirectTestService();
   ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
@@ -2232,6 +2241,12 @@ static void TestRedirectTargetQueryIsNotLookedUp(void) {
                      @"The query the server sent must not be looked up or replaced");
   AssertEqualObjects(@"header-secret", [followUp valueForHTTPHeaderField:@"Api-Key"],
                      @"The app's own header should be substituted for the protected target");
+
+  // a second hop to the same server URL is still not the app's URL
+  NSURLRequest *secondHop = OfferRedirectFrom(session, task, followUp, 302, location, nil);
+  AssertNotNil(secondHop, @"The second redirect should be followed");
+  AssertEqualObjects(@"api_key=query-key&x=1&api_key=query-key", secondHop.URL.query,
+                     @"The query the server sent must not be looked up or replaced on a later hop");
   [task cancel];
   [session invalidateAndCancel];
 }
@@ -2253,7 +2268,7 @@ static void TestUndoDropsTheMutatorRecord(void) {
 }
 
 // A redirect is decided by the service mutator its request started with, even if the app installs another
-// mutator before the redirect arrives (spec 6.5).
+// mutator before the redirect arrives.
 static void TestRedirectIsDecidedByTheRequestsMutator(void) {
   RedirectTestService();
   ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
@@ -3248,7 +3263,7 @@ static void TestSecureStringFailureSendsStatusName(void) {
 
 // A secure string is substituted only if the request carries it unchanged, every occurrence of a
 // substitution query parameter is substituted on its own, the key is matched as a literal string and the
-// fragment is not searched (spec 1.4).
+// fragment is not searched.
 static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"k1\":\"s1\",\"k2\":\"s2\",\"amp\":\"a&admin=1\","
@@ -3303,7 +3318,7 @@ static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
 }
 
 // The debug line with the loggable token gives the request URL without its user info, query or fragment,
-// which can hold secrets (spec 5.10).
+// which can hold secrets.
 static void TestTokenLogURLHasNoUserInfoQueryOrFragment(void) {
   AssertEqualObjects(@"https://api.example.com/data",
                      [ApproovService loggableURL:[NSURL URLWithString:@"https://user:pw@api.example.com/data?key=query-key#frag"]],

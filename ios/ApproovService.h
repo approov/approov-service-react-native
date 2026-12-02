@@ -111,6 +111,13 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
                                                 mutator:(ApproovMutatorSnapshot * _Nonnull)mutator
                                         substituteQuery:(BOOL)substituteQuery;
 
+/// Gets a URL for the log, without its user info, query or fragment, which can
+/// hold secrets.
+///
+/// @param url is the URL
+/// @return the URL without user info, query or fragment
++ (NSString * _Nonnull)loggableURL:(NSURL * _Nullable)url;
+
 /// Verifies the server presents valid pinned certificates.
 ///
 /// @param serverTrust the server's trust object

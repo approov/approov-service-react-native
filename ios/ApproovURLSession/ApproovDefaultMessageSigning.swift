@@ -947,11 +947,10 @@ class ApproovURLSessionComponentProvider: ComponentProvider {
         if components.host != nil && components.percentEncodedPath.isEmpty {
             components.percentEncodedPath = "/"
         }
-        // leave out the port when it is the default port of the scheme
-        if let port = components.port, ApproovURLSessionComponentProvider.isDefaultPort(port, scheme: components.scheme) {
-            components.port = nil
-        }
-        // leave out the fragment, which URLSession never sends (spec 3.3)
+        // an explicit default port stays, because URLSession sends it in the Host header; the user info
+        // and the fragment are left out, because URLSession never sends them
+        components.percentEncodedUser = nil
+        components.percentEncodedPassword = nil
         components.percentEncodedFragment = nil
         return components.string ?? url.absoluteString
     }

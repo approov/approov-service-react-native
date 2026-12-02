@@ -110,9 +110,6 @@ public class LastArcTest {
         service.new FetchCustomJWTHandler(promise).approovCallback(
                 InterceptorFixture.result(Approov.TokenFetchStatus.SUCCESS, "jwt", null, null, "JWTARC"));
         assertLastARC("JWTARC");
-        service.new PrecheckHandler(promise).approovCallback(
-                InterceptorFixture.result(Approov.TokenFetchStatus.UNKNOWN_KEY, "", null, null, "PRECHECKARC"));
-        assertLastARC("PRECHECKARC");
     }
 
     @Test

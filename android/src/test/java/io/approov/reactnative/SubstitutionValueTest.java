@@ -19,7 +19,7 @@ import org.junit.Test;
 /**
  * A secure string is substituted only if the network stack carries it unchanged, every occurrence
  * of a substitution query parameter is substituted on its own, and the key is matched as a literal
- * string (spec 1.4). Runs without the mini-SDK.
+ * string. Runs without the mini-SDK.
  */
 public class SubstitutionValueTest {
     private InterceptorFixture fixture;

@@ -499,8 +499,7 @@ public class ApproovInterceptor implements Interceptor {
     }
 
     /**
-     * Gets a URL for the log, without its user info, query or fragment, which can hold secrets
-     * (spec 5.10).
+     * Gets a URL for the log, without its user info, query or fragment, which can hold secrets.
      *
      * @param url the URL
      * @return the URL without user info, query or fragment

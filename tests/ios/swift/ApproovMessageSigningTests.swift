@@ -855,17 +855,18 @@ private func testSignatureTimesFallBackToTheDeviceClockWithOneWarning() throws {
                "The device clock fallback should log one warning per process (got \(lines))")
 }
 
-private func testTargetUriLeavesOutTheDefaultPort() throws {
+// the target URI keeps an explicit default port, as URLSession sends it (Host: api.example.com:443)
+private func testTargetUriKeepsAnExplicitDefaultPort() throws {
     ApproovServiceStubState.reset()
     ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
 
     _ = try signedGet("https://api.example.com:443/a?b=c")
-    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://api.example.com/a?b=c\n") == true,
-               "The default https port should be left out of @target-uri (got \(ApproovServiceStubState.lastInstallMessage ?? "nil"))")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://api.example.com:443/a?b=c\n") == true,
+               "The default https port should stay in @target-uri (got \(ApproovServiceStubState.lastInstallMessage ?? "nil"))")
 
     _ = try signedGet("http://api.example.com:80/a")
-    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": http://api.example.com/a\n") == true,
-               "The default http port should be left out of @target-uri")
+    assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": http://api.example.com:80/a\n") == true,
+               "The default http port should stay in @target-uri")
 
     _ = try signedGet("https://api.example.com:8443/a")
     assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": https://api.example.com:8443/a\n") == true,
@@ -874,6 +875,18 @@ private func testTargetUriLeavesOutTheDefaultPort() throws {
     _ = try signedGet("http://api.example.com:443/a")
     assertTrue(ApproovServiceStubState.lastInstallMessage?.contains("\"@target-uri\": http://api.example.com:443/a\n") == true,
                "Port 443 should stay in @target-uri for http")
+}
+
+// the target URI leaves out the user info, which URLSession never sends
+private func testTargetUriLeavesOutTheUserInfo() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+
+    _ = try signedGet("https://user:secret@api.example.com/a?b=c")
+    let message = ApproovServiceStubState.lastInstallMessage ?? "nil"
+    assertTrue(message.contains("\"@target-uri\": https://api.example.com/a?b=c\n"),
+               "The user info should be left out of @target-uri (got \(message))")
+    assertTrue(!message.contains("secret"), "The password should not be in the signature base")
 }
 
 private func testSignedComponentsComeFromTheSentUrl() throws {
@@ -1339,7 +1352,8 @@ struct ApproovMessageSigningTestsRunner {
             testMutatorBridgePropagatesCustomFetchTokenErrors()
             try testSignatureTimesUseTheServerAdjustedTime()
             try testSignatureTimesFallBackToTheDeviceClockWithOneWarning()
-            try testTargetUriLeavesOutTheDefaultPort()
+            try testTargetUriKeepsAnExplicitDefaultPort()
+            try testTargetUriLeavesOutTheUserInfo()
             try testSignedComponentsComeFromTheSentUrl()
             try testEachDecisionHookIsDelegated()
             try testTheDelegatesProcessedRequestRunsFirstAndIsSigned()

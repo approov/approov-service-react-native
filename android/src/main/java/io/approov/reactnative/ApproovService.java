@@ -1756,7 +1756,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Determines if a header can carry a value unchanged: only tab and printable ASCII (spec 1.4).
+     * Determines if a header can carry a value unchanged: only tab and printable ASCII.
      * OkHttp refuses any other character with an exception that quotes the value.
      *
      * @param value is the value
@@ -1792,7 +1792,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
     /**
      * Determines if a URL carries a secure string unchanged in the given occurrence of a query
-     * parameter, reading it back from the query as OkHttp stores it (spec 1.4). A value OkHttp drops
+     * parameter, reading it back from the query as OkHttp stores it. A value OkHttp drops
      * characters from, or one that changes the structure of the URL, such as one holding "&" or "#",
      * is not carried unchanged.
      *
@@ -2040,82 +2040,17 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Performs a precheck to determine if the app will pass attestation. This
-     * requires secure
-     * strings to be enabled for the account, although no strings need to be set up.
-     * The promise
-     * will be rejected if there is some problem. The promise rejection
-     * userInfo.type will be
-     * "network" for networking issues where a user initiated retry of the operation
-     * should be
-     * allowed. If the attestation is rejected then the type will be "rejected" and
-     * then
-     * userInfo.rejectionARC and userInfo.rejectionReasons may provide additional
-     * information about
-     * the Approov rejection.
-     * 
-     * @param promise to be fulfilled once the precheck is completed
+     * Does nothing. precheck is obsolete and will be removed in a future major version. It makes no Approov fetch, logs a
+     * warning, and resolves the promise.
+     *
+     * @param promise is resolved at once
+     * @deprecated precheck is obsolete and will be removed in a future major version
      */
+    @Deprecated
     @ReactMethod
     public void precheck(Promise promise) {
-        if (!isInitialized) {
-            promise.reject("approov_error", "Approov is not initialized", getErrorUserInfo(false));
-            return;
-        }
-        if (!isApproovEnabled()) {
-            promise.reject("approov_error", "Approov is disabled", getErrorUserInfo(false));
-            return;
-        }
-        try {
-            Approov.fetchSecureString(new PrecheckHandler(promise), "precheck-dummy-key", null);
-        } catch (IllegalStateException e) {
-            promise.reject("precheck", "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
-        } catch (IllegalArgumentException e) {
-            promise.reject("precheck", "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
-        }
-    }
-
-    /**
-     * Callback handler for prechecking that fulfills the provided promise when
-     * complete.
-     */
-    final class PrecheckHandler implements Approov.TokenFetchCallback {
-        // promise to be fulflled by the handler
-        private Promise promise;
-
-        /**
-         * Construct a new PrecheckHandler.
-         * 
-         * @param promise is the Promise to be fulfilled by the handler
-         */
-        public PrecheckHandler(Promise promise) {
-            this.promise = promise;
-        }
-
-        @Override
-        public void approovCallback(Approov.TokenFetchResult result) {
-            recordLastARC(result);
-            if (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
-                log(LOG_INFO, TAG, "precheck: passed");
-            else
-                log(LOG_INFO, TAG, "precheck: " + result.getStatus().toString());
-            if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
-                // the precheck is rejected
-                promise.reject("precheck", "precheck: REJECTED " + result.getARC() + " " + result.getRejectionReasons(),
-                        getRejectionUserInfo(result.getARC(), result.getRejectionReasons()));
-            else if ((result.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-                // we are unable to complete the precheck due to network conditions
-                promise.reject("precheck", "precheck: " + result.getStatus().toString(), getErrorUserInfo(true));
-            else if ((result.getStatus() != Approov.TokenFetchStatus.SUCCESS) &&
-                    (result.getStatus() != Approov.TokenFetchStatus.UNKNOWN_KEY))
-                // we are unable to complete the precheck due to a more permanent error
-                promise.reject("precheck", "precheck: " + result.getStatus().toString(), getErrorUserInfo(false));
-            else
-                // notify that the precheck is now complete
-                promise.resolve(null);
-        }
+        log(LOG_WARN, TAG, "precheck is obsolete. It does nothing and will be removed in a future major version");
+        promise.resolve(null);
     }
 
     /**

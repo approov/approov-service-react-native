@@ -906,86 +906,16 @@ RCT_EXPORT_METHOD(removeExclusionURLRegex : (NSString *)urlRegex) {
 }
 
 /*
- * Performs a precheck to determine if the app will pass attestation. This
- * requires secure strings to be enabled for the account, although no strings
- * need to be set up. If the attestation fails for any reason then the provided
- * promise is rejected with a description in the message field. If the
- * userInfo.type field is "network" then that indicates the failure was due to
- * networking issues and a user initiated retry should be allowed. If the
- * userInfo.type field is "rejection" then this indicates the attestation was
- * rejected and the userInfo.rejectionARC and userInfo.rejectionReasons fields
- * may provide additional detail.
+ * Does nothing. precheck is obsolete and will be removed in a future major version. It makes no
+ * Approov fetch, logs a warning, and resolves the promise.
  *
- * @param resolve is used if the operation resolved without error
- * @param reject is used if the operation failed with an error
+ * @param resolve is called at once
+ * @param reject is never called
  */
 RCT_EXPORT_METHOD(precheck : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
-  if (!isInitialized) {
-    NSError *error =
-        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                   code:0
-                               userInfo:[self errorUserInfo:NO]];
-    reject(@"approov_error", @"Approov is not initialized", error);
-    return;
-  }
-  if (!ApproovIsEnabled()) {
-    NSError *error =
-        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                   code:0
-                               userInfo:[self errorUserInfo:NO]];
-    reject(@"approov_error", @"Approov is disabled", error);
-    return;
-  }
-  [Approov
-      fetchSecureString:^(ApproovTokenFetchResult *result) {
-        ApproovRecordLastARC(result);
-        if (result.status == ApproovTokenFetchStatusUnknownKey)
-          ApproovLogI(@"precheck: passed");
-        else
-          ApproovLogI(
-              @"precheck: %@",
-              [Approov stringFromApproovTokenFetchStatus:result.status]);
-        if (result.status == ApproovTokenFetchStatusRejected) {
-          // fetch failed because the attestation failed
-          NSError *error = [[NSError alloc]
-              initWithDomain:@"io.approov.reactnative"
-                        code:0
-                    userInfo:[self rejectionUserInfo:result.ARC
-                                    rejectionReasons:result.rejectionReasons]];
-          NSString *details =
-              [NSString stringWithFormat:@"Rejected %@ %@", result.ARC,
-                                         result.rejectionReasons];
-          reject(@"precheck", details, error);
-        } else if ((result.status == ApproovTokenFetchStatusNoNetwork) ||
-                   (result.status == ApproovTokenFetchStatusPoorNetwork) ||
-                   (result.status == ApproovTokenFetchStatusMITMDetected)) {
-          // fetch failed with a network related error
-          NSError *error =
-              [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                         code:0
-                                     userInfo:[self errorUserInfo:YES]];
-          NSString *details = [NSString
-              stringWithFormat:
-                  @"Network error: %@",
-                  [Approov stringFromApproovTokenFetchStatus:result.status]];
-          reject(@"precheck", details, error);
-        } else if ((result.status != ApproovTokenFetchStatusSuccess) &&
-                   (result.status != ApproovTokenFetchStatusUnknownKey)) {
-          // fetch failed with a more permanent error
-          NSError *error =
-              [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                         code:0
-                                     userInfo:[self errorUserInfo:NO]];
-          NSString *details = [NSString
-              stringWithFormat:
-                  @"Error: %@",
-                  [Approov stringFromApproovTokenFetchStatus:result.status]];
-          reject(@"precheck", details, error);
-        } else
-          // precheck completed successfully
-          resolve(nil);
-      }:@"precheck-dummy-key":nil];
+  ApproovLogW(@"precheck is obsolete. It does nothing and will be removed in a future major version");
+  resolve(nil);
 }
 
 /**
@@ -1421,7 +1351,7 @@ static NSRegularExpression *ApproovQueryParamRegex(NSString *key) {
 
 /**
  * Determines if a header carries a value unchanged: only tab and printable
- * ASCII (spec 1.4), and no space or tab at either end.
+ * ASCII, and no space or tab at either end.
  *
  * @param value is the whole header value, after any required prefix
  * @return YES if a header carries the value unchanged
@@ -1446,7 +1376,7 @@ static BOOL ApproovIsSafeHeaderValue(NSString *value) {
 /**
  * Determines if a URL carries a secure string unchanged in the given occurrence
  * of a query parameter, reading it back from the query of the URL as NSURL
- * parses it (spec 1.4). A value that changes the structure of the URL, such as
+ * parses it. A value that changes the structure of the URL, such as
  * one holding "&" or "#", is not carried unchanged.
  *
  * @param url is the URL with the secure string substituted
@@ -1610,8 +1540,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
 /**
  * Adds Approov to the given request, as interceptRequest:mutator: does, but
  * substitutes no query parameter if substituteQuery is NO. A redirect target's
- * query is the server's, so none of its values is looked up or replaced
- * (spec 7.3).
+ * query is the server's, so none of its values is looked up or replaced.
  *
  * @param request is the request being updated
  * @param mutator is the service mutator of the request
@@ -2381,7 +2310,7 @@ RCT_EXPORT_METHOD(updateClientFactory : (BOOL)wrapExisting resolve : (
 
 /**
  * Gets a URL for the log, without its user info, query or fragment, which can
- * hold secrets (spec 5.10).
+ * hold secrets.
  *
  * @param url is the URL
  * @return the URL without user info, query or fragment

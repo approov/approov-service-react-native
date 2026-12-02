@@ -13,8 +13,8 @@ import org.junit.Test;
 
 /**
  * The signed URL components come from the URL as OkHttp sends it, never from a parsed and
- * re-serialised form, so that the backend rebuilds the same signature base (TESTING_REQUIREMENTS
- * "Target URI Is The Wire URL" and "Default Port Not Signed"). Runs without the mini-SDK.
+ * re-serialised form, so that the backend rebuilds the same signature base. Runs without the
+ * mini-SDK.
  */
 public class WireUrlSigningTest {
     private static ApproovDefaultMessageSigning.OkHttpComponentProvider provider(String url) {
@@ -33,6 +33,9 @@ public class WireUrlSigningTest {
             { "http://host:443/p", "http://host:443/p" },
             { "https://host/p%2Fx?q=a%20b#f", "https://host/p%2Fx?q=a%20b" },
             { "https://host", "https://host/" },
+            { "https://user:secret@host/p?a=1#f", "https://host/p?a=1" },
+            { "https://user@host:8443/p", "https://host:8443/p" },
+            { "https://us%40er:pa%3Ass@host/p", "https://host/p" },
         };
         ApproovRequestMutations changes = new ApproovRequestMutations();
         changes.setTokenHeaderKey("Approov-Token");

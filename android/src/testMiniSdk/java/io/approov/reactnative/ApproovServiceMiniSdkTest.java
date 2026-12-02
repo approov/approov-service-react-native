@@ -321,10 +321,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void uninitializedServiceCallsRejectProperly() throws Exception {
         // CHANGELOG 3.5.13: Ensure ApproovService calls to the native SDK are rejected if the service layer is not yet initialized.
-        PromiseResult precheckRejected = awaitPromise(service::precheck);
-        assertEquals("approov_error", precheckRejected.code);
-        assertTrue(precheckRejected.message.contains("not initialized"));
-
         PromiseResult fetchTokenRejected = awaitPromise(promise -> service.fetchToken("example.com", promise));
         assertEquals("approov_error", fetchTokenRejected.code);
         assertTrue(fetchTokenRejected.message.contains("not initialized"));
@@ -339,7 +335,9 @@ public class ApproovServiceMiniSdkTest {
     }
 
     @Test
-    public void precheckTreatsUnknownKeyAsSuccess() throws Exception {
+    public void precheckIsObsoleteAndResolvesWithoutAFetch() throws Exception {
+        // precheck does nothing, before and after initialization
+        awaitResolvedPromise(service::precheck);
         awaitResolvedPromise(promise -> service.initialize(validInitialConfig, null, promise));
         awaitResolvedPromise(service::precheck);
     }

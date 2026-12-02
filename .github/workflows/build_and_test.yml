@@ -36,9 +36,9 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: approov/core-service-layers-testing
-          # pinned to the head of spec/okhttp-release-3.7.0, the test harness of the 3.7.0
-          # release line, so a change to the mini-SDK or the harness cannot alter this build;
-          # move it forward deliberately. The workers are shared deployments and not pinned.
+          # pinned to a commit of the test harness, so a change to the mini-SDK or the harness
+          # cannot alter this build; move it forward deliberately. The workers are shared
+          # deployments and not pinned.
           ref: 9304b4603062d91f95101ffd3c7f7137eaba7a65
           token: ${{ secrets.CORE_SERVICE_LAYERS_TESTING_PAT }}
           path: core-service-layers-testing

@@ -244,7 +244,9 @@ await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.DEFAULT)
 
 With `'both'`, the `Signature` and `Signature-Input` headers have two members, `install` and `account`. If one signature is not available, the service layer sends the request with the other one. If no signature is available, it sends the request unsigned. The service layer logs a missing install or account signature as a warning once per process. It logs a request sent unsigned as an error once per process. It logs later occurrences at debug level.
 
-The `created` and `expires` times of a signature come from the Approov servers' clock. See [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems). If the server time is not available, they come from the device clock. The signed `@target-uri` leaves out an explicit default port (`:443` for `https`, `:80` for `http`).
+The `created` and `expires` times of a signature come from the Approov servers' clock. See [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems). If the server time is not available, they come from the device clock.
+
+Do not write a default port (`:443` for `https`, `:80` for `http`) in your request URLs. On iOS, URLSession sends it, and the signed `@target-uri` keeps it. A backend or edge that drops the default port then cannot rebuild the signed value. On Android, OkHttp removes the default port from the URL, so the signed value does not have it. A port that is not the default, such as `:8443`, is fine. The signed `@target-uri` never has the user info or the `#fragment`, as they are never sent.
 
 For the failure-status mask, the security warning on masking `MITM_DETECTED`/`REJECTED`, and how a proceeding request reports its status to the backend, see the [Approov Service Mutator](#approov-service-mutator) section below. Reach for a native `ApproovServiceMutator` (the platform examples further down) only when you need fully custom per-request logic.
 
@@ -329,7 +331,7 @@ The table below covers only the statuses relevant to the network interceptor pat
 | **Unknown URL** | Proceed (unmodified) | The request is forwarded as-is with **no** `Approov-Token` header added. The URL is not registered under Approov protection. |
 | **Unprotected URL** | Proceed (no token) | The domain was added with `approov api -add <domain> -noApproovToken`. The request is sent with **no** `Approov-Token` header, and its secure strings are substituted. |
 
-> **Note:** `REJECTION` statuses are only relevant to explicit `precheck()` calls, not to the interceptor path.
+> **Note:** `REJECTION` statuses do not apply to the interceptor path.
 
 ---
 

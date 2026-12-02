@@ -16,7 +16,7 @@ import org.mockito.MockedStatic;
 
 /**
  * The debug line with the loggable token gives the request URL without its user info, query or
- * fragment, which can hold secrets (spec 5.10). Runs without the mini-SDK.
+ * fragment, which can hold secrets. Runs without the mini-SDK.
  */
 public class TokenLogTest {
     private static final String TAG = "ApproovService";

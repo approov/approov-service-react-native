@@ -308,19 +308,13 @@ On iOS, `NO_NETWORK_PERMISSION` and `MISSING_LIB_DEPENDENCY` have no equivalent 
 This function returns a `Promise` that resolves once the selected policy has been installed.
 
 ## precheck
-Helps developers verify that Approov is correctly integrated and the environment is set up properly, especially during initial development and onboarding. Performs a precheck to determine if the app will pass attestation. This requires [secure strings](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) to be enabled for the account, although no strings need to be set up. If the
-attestation fails for any reason then the provided promise is rejected with a
-description in the message field. If the userInfo.type field is "network" then that
-indicates the failure was due to networking issues and a user initiated retry should be
-allowed. If the userInfo.type field is "rejection" then this indicates the attestation was
-rejected and the userInfo.rejectionARC and userInfo.rejectionReasons fields may provide
-additional detail.
+**Obsolete.** This function does nothing and will be removed in a future major version. Remove it from your app.
 
 ```Javascript
 ApproovService.precheck();
 ```
 
-This function returns a `Promise` that is resolved when the operation is completed. It is rejected if the `precheck` failed. Note: The React Native service layer must be initialized before calling this method; otherwise, the promise will immediately reject with an `approov_error` code.
+It makes no Approov fetch. It logs a warning and returns a `Promise` that resolves at once.
 
 ## getDeviceID
 Gets the [device ID](https://approov.io/docs/latest/approov-usage-documentation/#extracting-the-device-id)  used by Approov to identify the particular device that the SDK is running on. Note

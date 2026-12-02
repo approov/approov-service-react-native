@@ -1044,10 +1044,15 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         @Override
         public String getTargetUri() {
-            // the URL as OkHttp sends it, which never has a default port, without the fragment, which
-            // is never sent; it is not parsed again, as java.net.URI re-encodes characters OkHttp
-            // sends as they are (spec 3.3 and 3.7)
+            // the URL as OkHttp sends it, which never has a default port, without the user info and the
+            // fragment, which are never sent; it is not parsed again, as java.net.URI re-encodes
+            // characters OkHttp sends as they are
             String url = okURL.toString();
+            if (!okURL.encodedUsername().isEmpty() || !okURL.encodedPassword().isEmpty()) {
+                // OkHttp encodes "@" in the user info, so the first "@" after the scheme ends it
+                int start = url.indexOf("://") + 3;
+                url = url.substring(0, start) + url.substring(url.indexOf('@', start) + 1);
+            }
             String fragment = okURL.encodedFragment();
             if (fragment != null)
                 url = url.substring(0, url.length() - fragment.length() - 1);

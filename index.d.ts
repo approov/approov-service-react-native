@@ -121,6 +121,7 @@ export declare class ApproovService {
 
   static addExclusionURLRegex(urlRegex: string): void;
   static removeExclusionURLRegex(urlRegex: string): void;
+  /** @deprecated precheck is obsolete. It does nothing and will be removed in a future major version. */
   static precheck(): Promise<void>;
   static getDeviceID(): Promise<String>;
   static setDataHashInToken(data: string): Promise<void>;

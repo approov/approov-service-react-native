@@ -53,13 +53,18 @@ static NSString *const kApproovPreRequestHeadersKey =
     @"io.approov.reactnative.preApproovHeaders";
 static NSString *const kApproovPreRequestURLKey =
     @"io.approov.reactnative.preApproovURL";
+// NSURLProtocol property key holding the URL the app built. It is kept the same
+// on every redirect, so only a redirect back to that URL has its query
+// parameters substituted, never a redirect target that the server chose.
+static NSString *const kApproovAppURLKey =
+    @"io.approov.reactnative.appURL";
 // NSURLProtocol property keys holding what Approov applied to it
 static NSString *const kApproovAppliedHeadersKey =
     @"io.approov.reactnative.approovAppliedHeaders";
 static NSString *const kApproovAppliedURLKey =
     @"io.approov.reactnative.approovAppliedURL";
 // NSURLProtocol property key holding the identifier of the service mutator that
-// processed it, so a redirect is decided by the same mutator (spec 6.5)
+// processed it, so a redirect is decided by the same mutator
 static NSString *const kApproovMutatorKey =
     @"io.approov.reactnative.approovMutator";
 
@@ -137,9 +142,11 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
     [NSURLProtocol setProperty:url
                         forKey:kApproovPreRequestURLKey
                      inRequest:processed];
+    [NSURLProtocol setProperty:url forKey:kApproovAppURLKey inRequest:processed];
   } else {
     [NSURLProtocol removePropertyForKey:kApproovPreRequestURLKey
                               inRequest:processed];
+    [NSURLProtocol removePropertyForKey:kApproovAppURLKey inRequest:processed];
   }
   // Digests of the headers and URL the processed request carries, so a
   // request built from it later can be told apart from changes made
@@ -238,7 +245,8 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   }
 
   for (NSString *key in @[ kApproovPreRequestHeadersKey, kApproovPreRequestURLKey,
-                           kApproovAppliedHeadersKey, kApproovAppliedURLKey, kApproovMutatorKey ])
+                           kApproovAppliedHeadersKey, kApproovAppliedURLKey, kApproovMutatorKey,
+                           kApproovAppURLKey ])
     [NSURLProtocol removePropertyForKey:key inRequest:followUp];
   return followUp;
 }
@@ -543,7 +551,7 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   ApproovService *service = [self currentApproovService];
   id<NSURLSessionDataDelegate> originalDelegate = _originalDelegate;
   // the follow-up is decided by the mutator the request started with, while the
-  // bridge still holds it (spec 6.5)
+  // bridge still holds it
   NSNumber *mutatorID = [NSURLProtocol propertyForKey:kApproovMutatorKey inRequest:request];
   if (mutatorID == nil && previous != nil)
     mutatorID = [NSURLProtocol propertyForKey:kApproovMutatorKey inRequest:previous];
@@ -552,12 +560,12 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
     mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshotWithIdentifier:mutatorID.integerValue];
   if (mutator == nil)
     mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshot];
-  // only the app's own URL, restored for a redirect to the URL Approov applied,
-  // has its query parameters substituted; any other target's query is the
-  // server's and none of its values is looked up (spec 7.3)
-  NSString *appURL = [NSURLProtocol propertyForKey:kApproovPreRequestURLKey inRequest:request];
+  // only the URL the app built, restored for a redirect to the URL Approov
+  // applied, has its query parameters substituted; any other target's query is
+  // the server's and none of its values is looked up, also on a later hop
+  NSString *appURL = [NSURLProtocol propertyForKey:kApproovAppURLKey inRequest:request];
   if (appURL == nil && previous != nil)
-    appURL = [NSURLProtocol propertyForKey:kApproovPreRequestURLKey inRequest:previous];
+    appURL = [NSURLProtocol propertyForKey:kApproovAppURLKey inRequest:previous];
 
   void (^protectAndComplete)(NSURLRequest *) = ^(NSURLRequest *chosen) {
     if (chosen == nil) {
@@ -594,6 +602,11 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
             [PinningURLSessionDelegate recordPreApproovRequest:clean
                                             onProcessedRequest:processed
                                                        mutator:result.mutator];
+            // the next hop compares with the URL the app built, not this target
+            if ([appURL isKindOfClass:[NSString class]])
+              [NSURLProtocol setProperty:appURL forKey:kApproovAppURLKey inRequest:processed];
+            else
+              [NSURLProtocol removePropertyForKey:kApproovAppURLKey inRequest:processed];
             prepared = processed;
           } else {
             failure = mutatorError.localizedDescription ?:
@@ -613,7 +626,7 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
           // (sessions the interceptor wraps), follow the redirect to a request
           // it fails with the same error code and message as a first request,
           // so the app can tell an Approov failure from a cancellation.
-          ApproovLogE(@"redirect to %@ not followed: %@", clean.URL, failure);
+          ApproovLogE(@"redirect to %@ not followed: %@", [ApproovService loggableURL:clean.URL], failure);
           if ([session.configuration.protocolClasses containsObject:[ApproovMockURLProtocol class]]) {
             completionHandler([ApproovMockURLProtocol mockRequestWithErrorCode:failureCode
                                                                        message:failure]);
@@ -625,7 +638,7 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
         }
         // previous.URL may carry substituted secure strings, so log only its host; clean.URL
         // holds the app's placeholders
-        ApproovLogD(@"redirect from %@ -> %@ reprocessed", previous.URL.host, clean.URL);
+        ApproovLogD(@"redirect from %@ -> %@ reprocessed", previous.URL.host, [ApproovService loggableURL:clean.URL]);
         completionHandler(prepared);
       };
       NSOperationQueue *queue = session.delegateQueue;

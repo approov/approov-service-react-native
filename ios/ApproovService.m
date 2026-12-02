@@ -1406,6 +1406,72 @@ static NSString *ApproovFetchDiagnostics(ApproovTokenFetchResult *result) {
 }
 
 /**
+ * Builds the regular expression that finds a substitution query parameter and
+ * its value in a URL. The key is matched as a literal string, so that a key
+ * such as "a.b" never matches another parameter.
+ *
+ * @param key is the query parameter key name
+ * @return the regular expression, whose capture group 1 is the value, or nil
+ */
+static NSRegularExpression *ApproovQueryParamRegex(NSString *key) {
+  NSString *pattern = [NSString
+      stringWithFormat:@"[\\?&]%@=([^&;]+)", [NSRegularExpression escapedPatternForString:key]];
+  return [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+}
+
+/**
+ * Determines if a header carries a value unchanged: only tab and printable
+ * ASCII (spec 1.4).
+ *
+ * @param value is the value
+ * @return YES if a header carries the value unchanged
+ */
+static BOOL ApproovIsSafeHeaderValue(NSString *value) {
+  for (NSUInteger i = 0; i < value.length; i++) {
+    unichar c = [value characterAtIndex:i];
+    if ((c != '\t') && ((c < 0x20) || (c > 0x7e)))
+      return NO;
+  }
+  return YES;
+}
+
+/**
+ * Determines if a URL carries a secure string unchanged in the given occurrence
+ * of a query parameter, reading it back from the query of the URL as NSURL
+ * parses it (spec 1.4). A value that changes the structure of the URL, such as
+ * one holding "&" or "#", is not carried unchanged.
+ *
+ * @param url is the URL with the secure string substituted
+ * @param regex is the regular expression of the query parameter
+ * @param occurrence is the index of the occurrence that was substituted
+ * @param secureString is the secure string
+ * @return YES if the URL carries the secure string as it is or percent-encoded
+ */
+static BOOL ApproovIsCarriedInQuery(NSString *url, NSRegularExpression *regex,
+                                    NSUInteger occurrence, NSString *secureString) {
+  NSURL *parsed = [NSURL URLWithString:url];
+  if (parsed == nil)
+    return NO;
+  NSString *query = [NSURLComponents componentsWithURL:parsed resolvingAgainstBaseURL:NO]
+                        .percentEncodedQuery;
+  if (query == nil)
+    return NO;
+  NSString *stored = [@"?" stringByAppendingString:query];
+  NSArray<NSTextCheckingResult *> *matches =
+      [regex matchesInString:stored options:0 range:NSMakeRange(0, stored.length)];
+  if (matches.count <= occurrence)
+    return NO;
+  NSString *value = [stored substringWithRange:[matches[occurrence] rangeAtIndex:1]];
+  for (NSUInteger i = 0; i < value.length; i++) {
+    unichar c = [value characterAtIndex:i];
+    if ((c < 0x20) || (c > 0x7e))
+      return NO;
+  }
+  return [value isEqualToString:secureString] ||
+         [secureString isEqualToString:[value stringByRemovingPercentEncoding]];
+}
+
+/**
  * Gets a host as pins are looked up: lower case, with no trailing dot.
  *
  * @param host is the host
@@ -1489,10 +1555,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   }
   NSString *url = request.URL.absoluteString ?: @"";
   for (NSString *key in queryKeys) {
-    NSString *pattern = [NSString stringWithFormat:@"[\\?&]%@=([^&;]+)", key];
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern
-                                                                           options:0
-                                                                             error:nil];
+    NSRegularExpression *regex = ApproovQueryParamRegex(key);
     if ((regex == nil) ||
         ([regex firstMatchInString:url options:0 range:NSMakeRange(0, url.length)] == nil))
       continue;
@@ -1867,9 +1930,15 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
       NSString *secureString = result.secureString;
       if (shouldSubstitute && (secureString.length > 0)) {
-        // update the header value with the actual secret
-        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, secureString]
-              forHTTPHeaderField:header];
+        if (!ApproovIsSafeHeaderValue(secureString)) {
+          // a value a header cannot carry leaves the placeholder and is never logged
+          ApproovLogW(@"secure string not substituted in header %@: invalid character in value, "
+                      @"placeholder left", header);
+        } else {
+          // update the header value with the actual secret
+          [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, secureString]
+                forHTTPHeaderField:header];
+        }
       } else if ((status != ApproovTokenFetchStatusSuccess) &&
                  (status != ApproovTokenFetchStatusUnknownKey)) {
         ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@%@, "
@@ -1893,31 +1962,32 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   }
 
   // we now deal with any query parameter substitutions, which may require
-  // further fetches but these should be using cached results
+  // further fetches but these should be using cached results. Every occurrence of
+  // a parameter in the query is substituted, each value looked up as its own key,
+  // and the search is confined to the query after the first '?' and before any '#'
+  NSString *originalURL = url;
   for (NSString *key in subsQueryParams) {
-    NSString *pattern = [NSString stringWithFormat:@"[\\?&]%@=([^&;]+)", key];
-    NSError *error = nil;
-    NSRegularExpression *regex =
-        [NSRegularExpression regularExpressionWithPattern:pattern
-                                                  options:0
-                                                    error:&error];
-    if (error) {
-      NSString *detail =
-          [NSString stringWithFormat:
-                        @"Approov query parameter substitution regex error: %@",
-                        [error localizedDescription]];
+    NSRegularExpression *regex = ApproovQueryParamRegex(key);
+    if (regex == nil) {
       return [ApproovInterceptorResult
           createWithRequest:updatedRequest
                  withAction:ApproovInterceptorActionFail
-                withMessage:detail];
+                withMessage:@"Approov query parameter substitution regex error"];
     }
-    NSTextCheckingResult *match =
-        [regex firstMatchInString:url
-                          options:0
-                            range:NSMakeRange(0, [url length])];
-    if (match) {
+    NSUInteger occurrence = 0;
+    NSUInteger from = [url rangeOfString:@"?"].location;
+    while (from != NSNotFound) {
+      NSRange hash = [url rangeOfString:@"#" options:0 range:NSMakeRange(from, url.length - from)];
+      NSUInteger end = (hash.location == NSNotFound) ? url.length : hash.location;
+      NSTextCheckingResult *match = [regex firstMatchInString:url
+                                                      options:0
+                                                        range:NSMakeRange(from, end - from)];
+      if (match == nil)
+        break;
       // the request contains the query parameter we want to replace
-      NSString *matchText = [url substringWithRange:[match rangeAtIndex:1]];
+      NSRange valueRange = [match rangeAtIndex:1];
+      from = NSMaxRange(valueRange);
+      NSString *matchText = [url substringWithRange:valueRange];
       result = [Approov fetchSecureStringAndWait:matchText:nil];
       ApproovRecordLastARC(result);
       status = [result status];
@@ -1930,35 +2000,40 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
                                            errorPointer:&mutatorError];
       if (!shouldSubstitute && (mutatorError != nil))
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
-      NSString *replacement = nil;
       NSString *secureString = result.secureString;
       if (shouldSubstitute && (secureString.length > 0)) {
-        replacement = secureString;
+        // substitute this occurrence and read it back from the URL, leaving the
+        // placeholder if the URL would not carry the value unchanged
+        NSString *candidate = [url stringByReplacingCharactersInRange:valueRange
+                                                           withString:secureString];
+        if (ApproovIsCarriedInQuery(candidate, regex, occurrence, secureString)) {
+          url = candidate;
+          from = valueRange.location + secureString.length;
+        } else {
+          ApproovLogW(@"secure string not substituted in query parameter %@: value cannot be carried "
+                      @"in the URL, placeholder left", key);
+        }
       } else if ((status != ApproovTokenFetchStatusSuccess) &&
                  (status != ApproovTokenFetchStatusUnknownKey)) {
         ApproovLogD(@"secure string not substituted in query parameter %@: secure string fetch "
                     @"status %@%@, status sent in its place", key, ApproovStatusName(status),
                     ApproovFetchDiagnostics(result));
-        replacement = ApproovStatusName(status);
+        NSString *statusName = ApproovStatusName(status);
+        url = [url stringByReplacingCharactersInRange:valueRange withString:statusName];
+        from = valueRange.location + statusName.length;
       } else {
         ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key,
                     (status == ApproovTokenFetchStatusUnknownKey) ? @"value is not a secure string key"
                                                                   : @"no secure string");
       }
-      if (replacement != nil) {
-        // update the URL with the actual secret or the status
-        NSString *candidate = [url stringByReplacingCharactersInRange:[match rangeAtIndex:1]
-                                                           withString:replacement];
-        NSURL *candidateURL = [NSURL URLWithString:candidate];
-        if (candidateURL == nil) {
-          ApproovLogW(@"secure string not substituted in query parameter %@: value cannot be carried "
-                      @"in the URL, placeholder left", key);
-        } else {
-          url = candidate;
-          [updatedRequest setURL:candidateURL];
-        }
-      }
+      occurrence++;
     }
+  }
+  if (![url isEqualToString:originalURL]) {
+    // every value written was read back from a URL that parses, so this one does
+    NSURL *substitutedURL = [NSURL URLWithString:url];
+    if (substitutedURL != nil)
+      [updatedRequest setURL:substitutedURL];
   }
 
   // return the updated request

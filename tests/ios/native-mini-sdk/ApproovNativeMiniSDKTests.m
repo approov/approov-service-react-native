@@ -3170,6 +3170,52 @@ static void TestSecureStringFailureSendsStatusName(void) {
   }
 }
 
+// A secure string is substituted only if the request carries it unchanged, every occurrence of a
+// substitution query parameter is substituted on its own, the key is matched as a literal string and the
+// fragment is not searched (spec 1.4).
+static void TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(void) {
+  ApproovService *service = FreshService();
+  LoadProtectedDomainScenario(@"\"initialSecureStrings\":{\"k1\":\"s1\",\"k2\":\"s2\",\"amp\":\"a&admin=1\","
+                              @"\"hash\":\"a#b\",\"accented\":\"caf\\u00e9\",\"del\":\"a\\u007fb\"}");
+  InitializeService(service, nil);
+  [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
+  [service addSubstitutionQueryParam:@"key"];
+  [service addSubstitutionQueryParam:@"api.key"];
+
+  NSArray<NSArray<NSString *> *> *queries = @[
+    @[ @"key=k1&x=1&key=k2", @"key=s1&x=1&key=s2", @"every occurrence must be substituted" ],
+    @[ @"apiXkey=k1&api.key=k2", @"apiXkey=k1&api.key=s2", @"the key must be matched as a literal string" ],
+    @[ @"key=amp&x=1", @"key=amp&x=1", @"a value holding & must leave the placeholder" ],
+    @[ @"key=hash&x=1", @"key=hash&x=1", @"a value holding # must leave the placeholder" ],
+  ];
+  for (NSArray<NSString *> *item in queries) {
+    NSString *url = [NSString stringWithFormat:@"%@?%@", TargetURL(), item[0]];
+    ApproovInterceptorResult *result = [service interceptRequest:
+        [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]]];
+    AssertEqualIntegers(ApproovInterceptorActionProceed, result.action, item[2]);
+    AssertEqualObjects(item[1], result.request.URL.query, item[2]);
+  }
+
+  NSString *url = [NSString stringWithFormat:@"%@?key=k1#key=k2", TargetURL()];
+  ApproovInterceptorResult *result = [service interceptRequest:
+      [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]]];
+  AssertEqualObjects(@"key=s1", result.request.URL.query, @"the query before the fragment must be substituted");
+  AssertEqualObjects(@"key=k2", result.request.URL.fragment, @"the fragment must not be searched");
+
+  NSArray<NSArray<NSString *> *> *headers = @[
+    @[ @"k1", @"s1" ],
+    @[ @"accented", @"accented" ],
+    @[ @"del", @"del" ],
+  ];
+  for (NSArray<NSString *> *item in headers) {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:TargetURL()]];
+    [request setValue:item[0] forHTTPHeaderField:@"Api-Key"];
+    result = [service interceptRequest:request];
+    AssertEqualObjects(item[1], [result.request valueForHTTPHeaderField:@"Api-Key"],
+                       [NSString stringWithFormat:@"header placeholder %@", item[0]]);
+  }
+}
+
 // A custom mutator that aborts a secure string substitution with its own error aborts the request.
 static void TestCustomMutatorMayAbortSecureStringSubstitution(void) {
   ApproovService *service = SecureStringPlaceholderService();
@@ -3485,6 +3531,7 @@ int main(void) {
       ^{ TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(); },
       ^{ TestSecureStringFailureSendsStatusName(); },
       ^{ TestCustomMutatorMayAbortSecureStringSubstitution(); },
+      ^{ TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(); },
       ^{ TestFailureTokenHeaderHoldsEmptyTokenOrStatusName(); },
       ^{ TestDefaultTokenDecisionsOnFailure(); },
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },

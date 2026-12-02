@@ -58,6 +58,10 @@ static NSString *const kApproovAppliedHeadersKey =
     @"io.approov.reactnative.approovAppliedHeaders";
 static NSString *const kApproovAppliedURLKey =
     @"io.approov.reactnative.approovAppliedURL";
+// NSURLProtocol property key holding the identifier of the service mutator that
+// processed it, so a redirect is decided by the same mutator (spec 6.5)
+static NSString *const kApproovMutatorKey =
+    @"io.approov.reactnative.approovMutator";
 
 // SHA-256 of a value with surrounding whitespace removed, as lowercase hex. The
 // record keeps digests of what Approov applied, not the values: NSURLProtocol
@@ -121,7 +125,8 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
 @implementation PinningURLSessionDelegate
 
 + (void)recordPreApproovRequest:(NSURLRequest *)original
-             onProcessedRequest:(NSMutableURLRequest *)processed {
+             onProcessedRequest:(NSMutableURLRequest *)processed
+                        mutator:(ApproovMutatorSnapshot *)mutator {
   // Callers pass the request with any earlier record already undone and
   // removed, so it holds the app's own values.
   [NSURLProtocol setProperty:(original.allHTTPHeaderFields ?: @{})
@@ -151,6 +156,10 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
                      inRequest:processed];
   else
     [NSURLProtocol removePropertyForKey:kApproovAppliedURLKey inRequest:processed];
+  if (mutator != nil)
+    [NSURLProtocol setProperty:@(mutator.identifier) forKey:kApproovMutatorKey inRequest:processed];
+  else
+    [NSURLProtocol removePropertyForKey:kApproovMutatorKey inRequest:processed];
 }
 
 + (NSURLRequest *)requestByUndoingRecordedApproovChangesIn:(NSURLRequest *)request {
@@ -533,6 +542,14 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
                                                   previousAttempt:previous];
   ApproovService *service = [self currentApproovService];
   id<NSURLSessionDataDelegate> originalDelegate = _originalDelegate;
+  // the follow-up is decided by the mutator the request started with, while the
+  // bridge still holds it (spec 6.5)
+  NSNumber *mutatorID = [NSURLProtocol propertyForKey:kApproovMutatorKey inRequest:request];
+  if (mutatorID == nil && previous != nil)
+    mutatorID = [NSURLProtocol propertyForKey:kApproovMutatorKey inRequest:previous];
+  ApproovMutatorSnapshot *mutator = nil;
+  if ([mutatorID isKindOfClass:[NSNumber class]])
+    mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshotWithIdentifier:mutatorID.integerValue];
 
   void (^protectAndComplete)(NSURLRequest *) = ^(NSURLRequest *chosen) {
     if (chosen == nil) {
@@ -551,7 +568,13 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
       // retry (network) status, 499 for a permanent one
       NSInteger failureCode = 499;
       if (service != nil) {
-        ApproovInterceptorResult *result = [service interceptRequest:clean];
+        ApproovInterceptorResult *result = nil;
+        if (mutator != nil) {
+          result = [service interceptRequest:clean mutator:mutator];
+          result.mutator = mutator;
+        } else {
+          result = [service interceptRequest:clean];
+        }
         if (result.action == ApproovInterceptorActionProceed) {
           NSMutableURLRequest *processed = [result.request mutableCopy];
           NSError *mutatorError = nil;
@@ -562,7 +585,8 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
                          mutator:result.mutator
                     errorPointer:&mutatorError]) {
             [PinningURLSessionDelegate recordPreApproovRequest:clean
-                                            onProcessedRequest:processed];
+                                            onProcessedRequest:processed
+                                                       mutator:result.mutator];
             prepared = processed;
           } else {
             failure = mutatorError.localizedDescription ?:

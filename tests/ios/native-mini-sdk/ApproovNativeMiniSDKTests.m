@@ -2213,6 +2213,43 @@ static void TestRedirectWithoutRecordDropsApproovTokenAndTrace(void) {
   [session invalidateAndCancel];
 }
 
+// A redirect is decided by the service mutator its request started with, even if the app installs another
+// mutator before the redirect arrives (spec 6.5).
+static void TestRedirectIsDecidedByTheRequestsMutator(void) {
+  RedirectTestService();
+  ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:caller
+                                                   delegateQueue:nil];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:
+      AppRedirectRequest([NSString stringWithFormat:@"%@/start", TargetURL()], @"GET")];
+  AssertEqualObjects(@"header-secret", [task.currentRequest valueForHTTPHeaderField:@"Api-Key"],
+                     @"First attempt should carry the substituted header");
+
+  // the app installs a mutator that aborts every header substitution
+  ApproovMutatorBridgeSetHeaderSubstitutionHandler(^BOOL(id result, NSString *header, NSError **error) {
+    (void)result;
+    (void)header;
+    if (error != NULL) {
+      *error = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                   code:1
+                               userInfo:@{NSLocalizedDescriptionKey : @"later mutator", @"type" : @"general"}];
+    }
+    return NO;
+  });
+
+  NSURLRequest *followUp = OfferRedirect(session, task, 307, [NSString stringWithFormat:@"%@/final", TargetURL()], nil);
+  AssertNotNil(followUp, @"The redirect should be followed");
+  AssertEqualObjects(TargetHost(), followUp.URL.host,
+                     [NSString stringWithFormat:@"The mutator installed meanwhile must not decide the redirect (got %@)",
+                                                followUp.URL]);
+  AssertEqualObjects(@"header-secret", [followUp valueForHTTPHeaderField:@"Api-Key"],
+                     @"The request's own mutator should substitute the follow-up");
+  [task cancel];
+  [session invalidateAndCancel];
+  ApproovMutatorBridgeReset();
+}
+
 // A redirect follow-up Approov will not let through (a cleartext URL is BAD_URL,
 // which the default policy blocks) fails with the same error as a first request
 // would, not as a cancellation the app cannot tell from a user abort.
@@ -3496,6 +3533,7 @@ int main(void) {
       ^{ TestRedirectUndoesASecretContainingCommas(); },
       ^{ TestRedirectWithoutRecordDropsApproovTokenAndTrace(); },
       ^{ TestRedirectThatFailsProcessingFailsWithTheApproovError(); },
+      ^{ TestRedirectIsDecidedByTheRequestsMutator(); },
       ^{ TestPinningHookOriginIsNormalised(); },
       ^{ TestRedirectToUnprotectedHostStripsApproovState(); },
       ^{ TestRedirect303ToSameURLIsReprocessedAsGet(); },

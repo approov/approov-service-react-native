@@ -11,8 +11,13 @@ import os.log
     // the mutator that makes the decisions of the request
     let mutator: ApproovServiceMutator
 
-    init(_ mutator: ApproovServiceMutator) {
+    // identifies the snapshot in the record a request carries, which holds only property list values,
+    // so that a redirect of the request is decided by the same mutator
+    @objc public let identifier: Int
+
+    init(_ mutator: ApproovServiceMutator, identifier: Int) {
         self.mutator = mutator
+        self.identifier = identifier
         super.init()
     }
 
@@ -57,6 +62,13 @@ import os.log
     private let mutatorLock = NSLock()
     private var _serviceMutator: ApproovServiceMutator
 
+    // the snapshot of the installed mutator, taken when it is installed, and those of the mutators installed
+    // before it, by identifier, so that a redirect is decided by the mutator its request started with; the
+    // most recent ones are kept, as a mutator is installed rarely. Guarded by mutatorLock.
+    private var _snapshot: ApproovMutatorSnapshot
+    private var recentSnapshots: [Int: ApproovMutatorSnapshot] = [:]
+    private static let recentSnapshotLimit = 16
+
     // Thread-safe accessor: the mutator is read on URLSession/network threads and
     // written from the RN bridge thread (setPolicyMutator/resetToDefault) and the
     // init reset. Mirrors the `volatile` guard the Android side uses for its
@@ -64,12 +76,20 @@ import os.log
     // then invoke it outside the lock (the mutator instance is immutable).
     public var serviceMutator: ApproovServiceMutator {
         get { mutatorLock.lock(); defer { mutatorLock.unlock() }; return _serviceMutator }
-        set { mutatorLock.lock(); defer { mutatorLock.unlock() }; _serviceMutator = newValue }
+        set {
+            mutatorLock.lock(); defer { mutatorLock.unlock() }
+            _serviceMutator = newValue
+            _snapshot = ApproovMutatorSnapshot(newValue, identifier: _snapshot.identifier + 1)
+            recentSnapshots[_snapshot.identifier] = _snapshot
+            recentSnapshots.removeValue(forKey: _snapshot.identifier - Self.recentSnapshotLimit)
+        }
     }
 
     private override init() {
         _serviceMutator = ApproovServiceMutatorDefault.shared
+        _snapshot = ApproovMutatorSnapshot(ApproovServiceMutatorDefault.shared, identifier: 1)
         super.init()
+        recentSnapshots[_snapshot.identifier] = _snapshot
     }
 
     /**
@@ -79,7 +99,19 @@ import os.log
      * - Returns: the active service mutator.
      */
     @objc public func mutatorSnapshot() -> ApproovMutatorSnapshot {
-        return ApproovMutatorSnapshot(serviceMutator)
+        mutatorLock.lock(); defer { mutatorLock.unlock() }
+        return _snapshot
+    }
+
+    /**
+     * Gets the snapshot a request was processed with from its identifier, for a later attempt of the request.
+     *
+     * - Parameter identifier: the identifier of the snapshot.
+     * - Returns: the snapshot, or nil if its mutator was replaced too long ago.
+     */
+    @objc public func mutatorSnapshot(withIdentifier identifier: Int) -> ApproovMutatorSnapshot? {
+        mutatorLock.lock(); defer { mutatorLock.unlock() }
+        return recentSnapshots[identifier]
     }
 
     // the mutator of a request, or the active one if there is none

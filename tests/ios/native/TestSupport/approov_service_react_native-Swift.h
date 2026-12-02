@@ -3,12 +3,14 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface ApproovMutatorSnapshot : NSObject
+@property (nonatomic, readonly) NSInteger identifier;
 @end
 
 @interface ApproovServiceMutatorBridge : NSObject
 
 + (instancetype)shared;
 - (ApproovMutatorSnapshot *)mutatorSnapshot;
+- (ApproovMutatorSnapshot *_Nullable)mutatorSnapshotWithIdentifier:(NSInteger)identifier;
 - (BOOL)processRequest:(NSMutableURLRequest *)request
            tokenHeader:(NSString *_Nullable)tokenHeader
          traceIDHeader:(NSString *_Nullable)traceIDHeader

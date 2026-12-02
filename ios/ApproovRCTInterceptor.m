@@ -753,7 +753,8 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
     // Remember the app's own headers and URL so a redirect can take back out
     // everything Approov added for this destination.
     [PinningURLSessionDelegate recordPreApproovRequest:request
-                                    onProcessedRequest:finalRequest];
+                                    onProcessedRequest:finalRequest
+                                               mutator:result.mutator];
   }
 
   NSString *tokenAfterMutator =

@@ -608,6 +608,29 @@ private func testBridgeUsesTheRequestMutatorForEveryDecision() {
     assertTrue(activeError == nil, "The active default mutator must not abort a substitution")
 }
 
+private func testBridgeFindsTheRequestMutatorByIdentifier() {
+    let bridge = ApproovServiceMutatorBridge.shared
+    bridge.serviceMutator = MarkingMutator()
+    let snapshot = bridge.mutatorSnapshot()
+    assertTrue(bridge.mutatorSnapshot() === snapshot, "One installed mutator should have one snapshot")
+    bridge.resetToDefault()
+    assertTrue(bridge.mutatorSnapshot() !== snapshot, "A newly installed mutator should have its own snapshot")
+
+    // a redirect finds the snapshot of its request by the identifier its record holds
+    let found = bridge.mutatorSnapshot(withIdentifier: snapshot.identifier)
+    assertTrue(found === snapshot, "The request's snapshot should be found by its identifier")
+    assertTrue(found?.mutator is MarkingMutator, "The snapshot should hold the request's mutator")
+
+    // only the most recent installations are kept
+    for _ in 0..<16 {
+        bridge.resetToDefault()
+    }
+    assertTrue(bridge.mutatorSnapshot(withIdentifier: snapshot.identifier) == nil,
+               "A snapshot replaced long ago should no longer be kept")
+    assertTrue(bridge.mutatorSnapshot(withIdentifier: bridge.mutatorSnapshot().identifier) === bridge.mutatorSnapshot(),
+               "The installed mutator's snapshot should be found by its identifier")
+}
+
 @main
 struct PolicyMutatorTestsRunner {
     static func main() {
@@ -624,6 +647,7 @@ struct PolicyMutatorTestsRunner {
         testBridgeIgnoresStandardDecisionsForHostsNotAdded()
         testDefaultTokenDecisions()
         testBridgeUsesTheRequestMutatorForEveryDecision()
+        testBridgeFindsTheRequestMutatorByIdentifier()
 
         do {
             try testSignFalseForwardsRequestUnchanged()

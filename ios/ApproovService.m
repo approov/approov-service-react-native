@@ -2488,7 +2488,8 @@ RCT_EXPORT_METHOD(fetchWithApproov : (NSString *)url options : (NSDictionary *)
         // redirect to another host would carry the token, signature and
         // substituted secrets issued for this one.
         [PinningURLSessionDelegate recordPreApproovRequest:request
-                                        onProcessedRequest:finalRequest];
+                                        onProcessedRequest:finalRequest
+                                                   mutator:result.mutator];
 
         // 4. Create an isolated, unswizzled NSURLSession with our Pinning
         // Delegate

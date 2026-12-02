@@ -79,14 +79,29 @@ static NSError *PolicyMutatorBlockError(NSString *context, ApproovTokenFetchStat
 @property(nonatomic, copy) BOOL (^queryParamSubstitutionHandler)(id, NSString *, NSError **);
 @property(nonatomic) BOOL isDefault;
 @property(nonatomic) int32_t mask;
+@property(nonatomic, readwrite) NSInteger identifier;
 @end
 
 @implementation ApproovMutatorSnapshot
 @end
 
+// every snapshot taken, by identifier, as the real bridge keeps the recent ones
+static NSMutableDictionary<NSNumber *, ApproovMutatorSnapshot *> *SnapshotsByIdentifier(void) {
+  static NSMutableDictionary<NSNumber *, ApproovMutatorSnapshot *> *snapshots = nil;
+  static dispatch_once_t onceToken = 0;
+  dispatch_once(&onceToken, ^{
+    snapshots = [NSMutableDictionary dictionary];
+  });
+  return snapshots;
+}
+
 // takes the handlers and the policy installed now
 static ApproovMutatorSnapshot *CurrentMutatorSnapshot(void) {
   ApproovMutatorSnapshot *snapshot = [[ApproovMutatorSnapshot alloc] init];
+  @synchronized(SnapshotsByIdentifier()) {
+    snapshot.identifier = (NSInteger)SnapshotsByIdentifier().count + 1;
+    SnapshotsByIdentifier()[@(snapshot.identifier)] = snapshot;
+  }
   snapshot.processRequestHandler = gProcessRequestHandler;
   snapshot.fetchTokenHandler = gFetchTokenHandler;
   snapshot.headerSubstitutionHandler = gHeaderSubstitutionHandler;
@@ -113,6 +128,12 @@ static NSInteger sStubLogLevel = 2;
 
 - (ApproovMutatorSnapshot *)mutatorSnapshot {
   return CurrentMutatorSnapshot();
+}
+
+- (ApproovMutatorSnapshot *)mutatorSnapshotWithIdentifier:(NSInteger)identifier {
+  @synchronized(SnapshotsByIdentifier()) {
+    return SnapshotsByIdentifier()[@(identifier)];
+  }
 }
 
 - (BOOL)handlePinningShouldProcessRequest:(NSURLRequest *)request {

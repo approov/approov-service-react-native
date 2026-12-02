@@ -57,10 +57,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// app's own values (placeholders, not substituted secrets) and only SHA-256
 /// digests of what Approov applied, never the token, signatures or secrets.
 ///
+/// The record also names the service mutator that processed the request, so a
+/// redirect is decided by the same mutator.
+///
 /// @param original is the request as the app built it
 /// @param processed is the request Approov will send
+/// @param mutator is the service mutator that processed the request
 + (void)recordPreApproovRequest:(NSURLRequest *)original
-             onProcessedRequest:(NSMutableURLRequest *)processed;
+             onProcessedRequest:(NSMutableURLRequest *)processed
+                        mutator:(ApproovMutatorSnapshot *_Nullable)mutator;
 
 /**
  * Takes out of a request everything Approov applied to the request it was built

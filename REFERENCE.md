@@ -358,14 +358,21 @@ ApproovService.fetchToken(url: string);
 
 This function returns a `Promise` providing the result. Note: The React Native service layer must be initialized before calling this method; otherwise, the promise will immediately reject with an `approov_error` code.
 
-## getMessageSignature
+## getAccountMessageSignature
 Gets the [message signature](https://ext.approov.io/docs/latest/approov-usage-documentation/#account-message-signing) for the given `message`. This uses an account specific message signing key that is transmitted to the SDK after a successful fetch if the facility is enabled for the account. Note that if the attestation failed then the signing key provided is actually random so that the signature will be incorrect. An Approov token should always be included in the message being signed and sent alongside this signature to prevent replay attacks.
+
+```Javascript
+ApproovService.getAccountMessageSignature(message: string);
+```
+
+This function returns a `Promise` providing the result.
+
+## getMessageSignature
+Deprecated: use [getAccountMessageSignature](#getaccountmessagesignature) instead. It returns the same account signature. The first call in your app's process logs a deprecation warning.
 
 ```Javascript
 ApproovService.getMessageSignature(message: string);
 ```
-
-This function returns a `Promise` providing the result.
 
 ## fetchSecureString
 Fetches a [secure string](https://approov.io/docs/latest/approov-usage-documentation/#secure-strings) with the given `key`. If `newDef` is not `null` then a secure string for the particular app instance may be defined. In this case the new value is returned as the secure string. Use of an empty string for `newDef` removes the string entry. Note that the returned string should NEVER be cached by your app, you should call this function when it is needed.

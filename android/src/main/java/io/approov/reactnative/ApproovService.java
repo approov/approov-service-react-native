@@ -2195,24 +2195,49 @@ public class ApproovService extends ReactContextBaseJavaModule {
      * @param promise to be fulfilled with the signature
      */
     @ReactMethod
-    public void getMessageSignature(String message, Promise promise) {
+    public void getAccountMessageSignature(String message, Promise promise) {
+        resolveAccountSignature("getAccountMessageSignature", message, promise);
+    }
+
+    // resolves the account signature of a message, naming the method that was called in a rejection and log
+    private void resolveAccountSignature(String method, String message, Promise promise) {
         if (!isApproovEnabled()) {
-            log(LOG_ERROR, TAG, "getMessageSignature: Approov is not enabled");
-            promise.reject("getMessageSignature", "Approov is not enabled", getErrorUserInfo(false));
+            log(LOG_ERROR, TAG, method + ": Approov is not enabled");
+            promise.reject(method, "Approov is not enabled", getErrorUserInfo(false));
             return;
         }
         try {
             String signature = Approov.getMessageSignature(message);
-            log(LOG_DEBUG, TAG, "getMessageSignature");
+            log(LOG_DEBUG, TAG, method);
             if (signature == null)
-                promise.reject("getMessageSignature", "no signature available", getErrorUserInfo(false));
+                promise.reject(method, "no signature available", getErrorUserInfo(false));
             else
                 promise.resolve(signature);
         } catch (IllegalStateException e) {
-            promise.reject("getMessageSignature", "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
+            promise.reject(method, "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
         } catch (IllegalArgumentException e) {
-            promise.reject("getMessageSignature", "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
+            promise.reject(method, "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
         }
+    }
+
+    // true once the deprecation warning of getMessageSignature has been logged
+    private static final AtomicBoolean messageSignatureDeprecationLogged =
+            new AtomicBoolean();
+
+    /**
+     * Gets the account signature for the given message, as getAccountMessageSignature does. The first call in
+     * the process logs a deprecation warning.
+     *
+     * @param message is the message whose content is to be signed
+     * @param promise to be fulfilled with the signature
+     * @deprecated use getAccountMessageSignature
+     */
+    @Deprecated
+    @ReactMethod
+    public void getMessageSignature(String message, Promise promise) {
+        if (messageSignatureDeprecationLogged.compareAndSet(false, true))
+            log(LOG_WARN, TAG, "getMessageSignature is deprecated: use getAccountMessageSignature");
+        resolveAccountSignature("getMessageSignature", message, promise);
     }
 
     /**

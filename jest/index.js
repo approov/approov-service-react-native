@@ -108,6 +108,7 @@ const ApproovService = {
   setDataHashInToken: resolved(undefined),
   setDevKey: resolved(undefined),
   fetchToken: resolved('mock-approov-token'),
+  getAccountMessageSignature: resolved('mock-message-signature'),
   getMessageSignature: resolved('mock-message-signature'),
   fetchSecureString: fn((key, newDef) => Promise.resolve(newDef == null ? null : newDef)),
   fetchCustomJWT: resolved('mock-custom-jwt'),

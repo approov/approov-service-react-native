@@ -127,6 +127,8 @@ export declare class ApproovService {
   static setDataHashInToken(data: string): Promise<void>;
   static setDevKey(devKey: string): Promise<void>;
   static fetchToken(url: string): Promise<String>;
+  static getAccountMessageSignature(message: string): Promise<String>;
+  /** @deprecated use getAccountMessageSignature, which returns the same account signature. */
   static getMessageSignature(message: string): Promise<String>;
   static fetchSecureString(key: string, newDef: string): Promise<String>;
   static fetchCustomJWT(payload: string): Promise<String>;

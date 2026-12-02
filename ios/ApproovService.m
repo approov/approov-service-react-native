@@ -1059,24 +1059,51 @@ RCT_EXPORT_METHOD(fetchToken : (NSString *)url resolver : (
  * @param resolve is used if the operation resolved without error
  * @param reject is used if the operation failed with an error
  */
-RCT_EXPORT_METHOD(getMessageSignature : (NSString *)message resolver : (
+RCT_EXPORT_METHOD(getAccountMessageSignature : (NSString *)message resolver : (
     RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  [self resolveAccountSignature:@"getAccountMessageSignature" message:message resolver:resolve rejecter:reject];
+}
+
+// Resolves the account signature of a message, naming the method that was
+// called in a rejection and in the log.
+- (void)resolveAccountSignature:(NSString *)method
+                        message:(NSString *)message
+                       resolver:(RCTPromiseResolveBlock)resolve
+                       rejecter:(RCTPromiseRejectBlock)reject {
   if (!ApproovIsEnabled()) {
     NSError *error = [[NSError alloc] initWithDomain:@"io.approov.reactnative"
                                                 code:0
                                             userInfo:[self errorUserInfo:NO]];
-    reject(@"getMessageSignature", @"Approov is not enabled", error);
+    reject(method, @"Approov is not enabled", error);
     return;
   }
-  ApproovLogI(@"getMessageSignature");
+  ApproovLogI(@"%@", method);
   NSString *signature = [Approov getMessageSignature:message];
   if (signature == nil) {
     NSError *error = [[NSError alloc] initWithDomain:@"io.approov.reactnative"
                                                 code:0
                                             userInfo:[self errorUserInfo:NO]];
-    reject(@"getMessageSignature", @"No signature available", error);
+    reject(method, @"No signature available", error);
   } else
     resolve(signature);
+}
+
+/*
+ * Gets the account signature for the given message, as
+ * getAccountMessageSignature does. Deprecated: the first call in the process
+ * logs a deprecation warning.
+ *
+ * @param message is the message whose content is to be signed
+ * @param resolve is used if the operation resolved without error
+ * @param reject is used if the operation failed with an error
+ */
+RCT_EXPORT_METHOD(getMessageSignature : (NSString *)message resolver : (
+    RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  static dispatch_once_t deprecationLogged;
+  dispatch_once(&deprecationLogged, ^{
+    ApproovLogW(@"getMessageSignature is deprecated: use getAccountMessageSignature");
+  });
+  [self resolveAccountSignature:@"getMessageSignature" message:message resolver:resolve rejecter:reject];
 }
 
 /*

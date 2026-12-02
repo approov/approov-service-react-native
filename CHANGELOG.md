@@ -29,6 +29,7 @@
 - **Changed: `getLastARC()`**: returns the ARC of the last token, secure string or custom JWT fetch that the package made. It does not fetch. It returns an empty string if there was no fetch since initialization or the last fetch had no ARC.
 - **Breaking: `prefetch()` and `setProceedOnNetworkFail()` are removed**, and on Android the Java method `isProceedOnNetworkFail()`: the SDK manages prefetch. The package makes no prefetch of its own, and the `init.prefetch` property has no effect. Remove these calls from your app.
 - **Deprecated: `precheck()`**: it is obsolete and does nothing. It makes no Approov fetch, logs a warning and resolves at once. It will be removed in a future major version. Remove it from your app.
+- **Added: `getAccountMessageSignature()`**, and `getMessageSignature()` is deprecated: it returns the same account signature, and the first call in the process logs a warning. Use `getAccountMessageSignature()`. See [REFERENCE.md](REFERENCE.md#getaccountmessagesignature).
 - **Changed: install steps in the README**: the iOS step gives the `approov-ios-sdk` pod line that SDK 3.7.0 needs. The Android step tells how to resolve an `application@label` manifest merge conflict. The README also tells that a backend can check the install signature only when the account sets `approov policy -setInstallPubKey on`.
 - **Changed: `USAGE.md` is now `ADVANCED.md`**: this guide gives the options that a standard integration does not need, as in the other Approov service packages.
 

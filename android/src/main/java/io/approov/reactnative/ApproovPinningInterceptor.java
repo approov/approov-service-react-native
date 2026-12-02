@@ -59,6 +59,31 @@ public final class ApproovPinningInterceptor implements Interceptor {
         return certificatePinner;
     }
 
+    /**
+     * Builds the pins again from the SDK if there are none. The 3.7.0 SDK may provide no pins until
+     * a token has been fetched for the installation, and that fetch may be a direct method that never
+     * reports the configuration change to a request, so an empty pin set is built again before each
+     * connection check until it has pins (spec 2.4). Pins that cannot be read fail the connection.
+     *
+     * @return the pins to check the connection against
+     * @throws ApproovException if the SDK fails to provide the pins
+     */
+    private CertificatePinner rebuildIfEmpty() throws ApproovException {
+        ApproovService service = ApproovService.latest();
+        if ((service == null) || !service.isApproovEnabled())
+            return certificatePinner;
+        try {
+            // the service monitor orders this with the other rebuilds
+            synchronized (service) {
+                if (certificatePinner.getPins().isEmpty())
+                    rebuildPins(service);
+            }
+        } catch (RuntimeException e) {
+            throw new ApproovException("Approov pins could not be read", e);
+        }
+        return certificatePinner;
+    }
+
     @Override
     public Response intercept(Chain chain) throws IOException {
         Request request = chain.request();
@@ -99,6 +124,8 @@ public final class ApproovPinningInterceptor implements Interceptor {
         // satisfy a pin. OkHttp 3.x and 4.0 returned the raw list. ApproovPinningChainTest
         // covers this.
         CertificatePinner pins = certificatePinner;
+        if (pins.getPins().isEmpty())
+            pins = rebuildIfEmpty();
         try {
             pins.check(request.url().host(), handshake.peerCertificates());
         } catch (SSLPeerUnverifiedException failure) {

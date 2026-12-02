@@ -871,10 +871,10 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
          */
         protected boolean generateBodyDigest(OkHttpComponentProvider provider, SignatureParameters requestParameters) {
             RequestBody body = provider.request.body();
-            // ignore null bodies, one shot bodies, or bodies of unknown length as these
+            // ignore null bodies, one shot or duplex bodies, or bodies of unknown length as these
             // will
             // likely require more specific knowledge
-            if (body == null || body.isOneShot()) {
+            if (body == null || body.isOneShot() || body.isDuplex()) {
                 return false;
             } else {
                 try {
@@ -911,9 +911,14 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             Dictionary digestHeader = Dictionary.valueOf(Map.of(
                     bodyDigestAlgorithm, ByteSequenceItem.valueOf(digest.toByteArray())));
 
-            // add the digest to the request
+            // add the digest to the request, which from now on carries the bytes that were hashed: a
+            // body may be readable only once without saying so (React Native wraps a one-shot file
+            // upload in a ProgressRequestBody that does not report isOneShot), and it must not
+            // change between the digest and the send
             Request request = provider.getRequest();
+            RequestBody hashed = RequestBody.create(buffer.readByteString(), body.contentType());
             request = request.newBuilder()
+                    .method(request.method(), hashed)
                     .header("Content-Digest", digestHeader.serialize())
                     .build();
             provider.setRequest(request);

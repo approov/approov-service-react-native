@@ -340,6 +340,10 @@ static NSDictionary *PerformPinnedRequest(ApproovService *service,
   return reply;
 }
 
+// The real bridge suite (ApproovNativeMiniSDKRealBridgeTestsCombined.m) uses the helpers
+// above, but not the tests below, which need the bridge stub.
+#ifndef APPROOV_MINI_SDK_HELPERS_ONLY
+
 static void TestInitializeWithEmptyConfigForwardsWithoutApproov(void) {
   ApproovService *service = FreshService();
   LoadProtectedDomainScenario(nil);
@@ -3715,3 +3719,5 @@ int main(void) {
     return 0;
   }
 }
+
+#endif // APPROOV_MINI_SDK_HELPERS_ONLY

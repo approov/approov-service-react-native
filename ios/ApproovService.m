@@ -1309,6 +1309,20 @@ RCT_EXPORT_METHOD(getPinningDiagnostics : (RCTPromiseResolveBlock)
   resolve(diagnostics);
 }
 
+/**
+ * Checks if the interceptor is active: its NSURLSession hooks are installed and no
+ * other library has replaced one of them since.
+ *
+ * @param resolve is used to return YES if the interceptor is active, NO otherwise
+ * @param reject is not used, as the check cannot fail
+ */
+RCT_EXPORT_METHOD(isInterceptorActive : (RCTPromiseResolveBlock)
+                      resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  BOOL active = [ApproovRCTInterceptor isInterceptorActive];
+  ApproovLogI(@"isInterceptorActive: %@", active ? @"YES" : @"NO");
+  resolve(@(active));
+}
+
 RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
   NSDictionary *diagnostics = [ApproovRCTInterceptor getSessionDiagnostics];

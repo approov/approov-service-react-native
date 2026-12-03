@@ -3478,6 +3478,34 @@ static void TestOneMutatorDecidesTheWholeRequest(void) {
   ApproovMutatorBridgeReset();
 }
 
+// isInterceptorActive resolves YES while the NSURLSession hooks of the interceptor are in place, and NO
+// when another library has replaced one of them. It only reads the hooks: it does not install them again.
+static void TestIsInterceptorActiveReportsTheSessionHooks(void) {
+  ApproovService *service = FreshService();
+  NSDictionary *active = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service isInterceptorActive:resolve rejecter:reject];
+  });
+  AssertEqualObjects(@YES, active[@"value"], @"isInterceptorActive should resolve YES with the hooks in place");
+
+  // replace the session creation hook, as another library would, then put it back
+  Method method = class_getClassMethod(NSClassFromString(@"NSURLSession"),
+                                       @selector(sessionWithConfiguration:delegate:delegateQueue:));
+  IMP hook = method_getImplementation(method);
+  IMP other = imp_implementationWithBlock(^NSURLSession *(id cls, NSURLSessionConfiguration *configuration,
+                                                          id delegate, NSOperationQueue *queue) {
+    return nil;
+  });
+  method_setImplementation(method, other);
+  NSDictionary *replaced = AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+    [service isInterceptorActive:resolve rejecter:reject];
+  });
+  IMP afterCheck = method_getImplementation(method);
+  method_setImplementation(method, hook);
+  imp_removeBlock(other);
+  AssertEqualObjects(@NO, replaced[@"value"], @"isInterceptorActive should resolve NO when a hook was replaced");
+  AssertTrue(afterCheck == other, @"isInterceptorActive must not install the hooks again");
+}
+
 // getLastARC gives the ARC of the most recent fetch the layer made, by a direct method or for a request,
 // without a fetch of its own: empty after initialization, and empty again after a fetch with no ARC.
 static void TestGetLastARCReportsTheMostRecentFetch(void) {
@@ -3653,6 +3681,7 @@ int main(void) {
       ^{ TestMutatorDeclineOnFailureSendsRequestUntouched(); },
       ^{ TestOneMutatorDecidesTheWholeRequest(); },
       ^{ TestGetLastARCReportsTheMostRecentFetch(); },
+      ^{ TestIsInterceptorActiveReportsTheSessionHooks(); },
       ^{ TestLayerHasNoPrefetchOrProceedOnNetworkFail(); },
 
     ];

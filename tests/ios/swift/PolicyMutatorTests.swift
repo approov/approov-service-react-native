@@ -631,6 +631,100 @@ private func testBridgeFindsTheRequestMutatorByIdentifier() {
                "The installed mutator's snapshot should be found by its identifier")
 }
 
+// an app's own abort, whose description must never be logged
+private struct AppAbort: Error, CustomStringConvertible {
+    var description: String { return "secret-value" }
+}
+
+// a mutator that aborts every request in each hook it is asked about
+private struct AbortingEveryHookMutator: ApproovServiceMutator {
+    func handleInterceptorFetchTokenResult(_ approovResults: ApproovTokenFetchResult, url: String) throws -> Bool {
+        throw AppAbort()
+    }
+
+    func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
+                                                   header: String) throws -> Bool {
+        throw AppAbort()
+    }
+
+    func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
+                                                       queryKey: String) throws -> Bool {
+        throw AppAbort()
+    }
+
+    func handleInterceptorProcessedRequest(_ request: URLRequest,
+                                           changes: ApproovRequestMutations) throws -> URLRequest {
+        throw AppAbort()
+    }
+}
+
+// runs a block with the bridge log captured at every level
+private func capturingBridgeLog(_ block: () -> Void) -> [(Int, String)] {
+    var lines: [(Int, String)] = []
+    let previousLevel = ApproovServiceMutatorBridge.logLevel
+    ApproovServiceMutatorBridge.logLevel = 0
+    ApproovServiceMutatorBridge.logSinkForTesting = { level, message in lines.append((level, message)) }
+    defer {
+        ApproovServiceMutatorBridge.logSinkForTesting = nil
+        ApproovServiceMutatorBridge.logLevel = previousLevel
+    }
+    block()
+    return lines
+}
+
+// An abort by an app's own mutator is logged at error level naming the hook and the error type, never its
+// description. An abort by a standard decision is not logged as a mutator abort.
+private func testAnAppMutatorAbortIsLoggedWithTheHookName() {
+    let bridge = ApproovServiceMutatorBridge.shared
+    bridge.serviceMutator = AbortingEveryHookMutator()
+    defer { bridge.resetToDefault() }
+    let hooks: [(String, () -> Void)] = [
+        ("handleInterceptorFetchTokenResult", {
+            var error: NSError?
+            _ = bridge.handleInterceptorFetchTokenResult(result(.rejected), url: "https://api.example.com",
+                                                         mutator: nil, errorPointer: &error)
+        }),
+        ("handleInterceptorFetchTokenResult", {
+            var error: NSError?
+            _ = bridge.handleInterceptorFetchTokenResultIgnoringStandardDecisions(
+                result(.rejected), url: "https://other.example.com", mutator: nil, errorPointer: &error)
+        }),
+        ("handleInterceptorHeaderSubstitutionResult", {
+            var error: NSError?
+            _ = bridge.handleInterceptorHeaderSubstitutionResult(result(.success), header: "Api-Key", mutator: nil,
+                                                                 errorPointer: &error)
+        }),
+        ("handleInterceptorQueryParamSubstitutionResult", {
+            var error: NSError?
+            _ = bridge.handleInterceptorQueryParamSubstitutionResult(result(.success), queryKey: "key", mutator: nil,
+                                                                     errorPointer: &error)
+        }),
+        ("handleInterceptorProcessedRequest", {
+            var error: NSError?
+            let request = NSMutableURLRequest(url: URL(string: "https://api.example.com/reply")!)
+            _ = bridge.processRequest(request, tokenHeader: "Approov-Token", traceIDHeader: "Approov-TraceID",
+                                      mutator: nil, errorPointer: &error)
+        }),
+    ]
+    for (hook, call) in hooks {
+        let lines = capturingBridgeLog(call)
+        let aborts = lines.filter { $0.1.contains("ApproovServiceMutator.\(hook) aborted the request") }
+        assertTrue(aborts.count == 1, "An app's own abort of \(hook) should be logged once naming the hook")
+        assertTrue(aborts.allSatisfy { $0.0 == 4 }, "An app's own abort of \(hook) should be logged at error level")
+        assertTrue(aborts.allSatisfy { $0.1.contains("AppAbort") }, "The abort log of \(hook) should name the error type")
+        assertFalse(lines.contains { $0.1.contains("secret-value") }, "The abort log of \(hook) must not quote the error")
+    }
+
+    bridge.resetToDefault()
+    let standard = capturingBridgeLog {
+        var error: NSError?
+        _ = bridge.handleInterceptorFetchTokenResult(result(.rejected), url: "https://api.example.com",
+                                                     mutator: nil, errorPointer: &error)
+    }
+    assertFalse(standard.contains { $0.1.contains("aborted the request") },
+                "A standard decision abort must not be logged as a mutator abort")
+}
+
 @main
 struct PolicyMutatorTestsRunner {
     static func main() {
@@ -648,6 +742,7 @@ struct PolicyMutatorTestsRunner {
         testDefaultTokenDecisions()
         testBridgeUsesTheRequestMutatorForEveryDecision()
         testBridgeFindsTheRequestMutatorByIdentifier()
+        testAnAppMutatorAbortIsLoggedWithTheHookName()
 
         do {
             try testSignFalseForwardsRequestUnchanged()

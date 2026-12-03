@@ -486,7 +486,7 @@ public class ApproovInterceptor implements Interceptor {
             mutations.setSubstitutionQueryParamResults(currentURL, substitutedQueryParams);
             request = mutator.handleInterceptorProcessedRequest(approovService, request, mutations);
         } catch (ApproovException e) {
-            throw new IOException(e);
+            throw new IOException(ApproovService.mutatorAbort("handleInterceptorProcessedRequest", e));
         } catch (IllegalStateException e) {
             // strict signing failures (unsupported algorithm, required body digest) must
             // fail closed as a clean network error rather than an unchecked crash

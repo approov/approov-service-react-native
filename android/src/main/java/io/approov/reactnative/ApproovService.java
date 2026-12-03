@@ -418,6 +418,20 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
+     * Logs an abort by an app's own service mutator hook at error level, naming the hook, and gives
+     * back the exception unchanged so that the request fails with it. Only the exception class is
+     * logged, as a message can quote a header value.
+     *
+     * @param hook is the name of the hook that aborted the request
+     * @param e is the exception the hook threw
+     * @return the same exception, to be thrown
+     */
+    static ApproovException mutatorAbort(String hook, ApproovException e) {
+        log(LOG_ERROR, TAG, "ApproovServiceMutator." + hook + " aborted the request: " + e.getClass().getName());
+        return e;
+    }
+
+    /**
      * Calls a hook of the installed service mutator on the request path. An exception raised by a
      * standard decision may be ignored, in which case null is returned. This is used where the
      * standard decisions never abort a request but an app's own hook may, such as for a token
@@ -437,9 +451,12 @@ public class ApproovService extends ReactContextBaseJavaModule {
         try {
             return call.call();
         } catch (ApproovException e) {
-            if (ignoreStandard && made.contains(e))
-                return null;
-            throw e;
+            if (made.contains(e)) {
+                if (ignoreStandard)
+                    return null;
+                throw e;
+            }
+            throw mutatorAbort(hook, e);
         } catch (RuntimeException e) {
             throw mutatorFailure(hook, e);
         } finally {

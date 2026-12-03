@@ -58,6 +58,34 @@ import os.log
         logSinkForTesting?(level, message)
         os_log("%{public}@", log: .default, type: type, prefix + "[\(component)] " + message)
     }
+
+    /**
+     * Calls a hook of a request's mutator. An error that the app's own code throws to abort the request is
+     * logged at error level, naming the hook and the error type, and is thrown on. The error itself is never
+     * logged, as it can quote a header value. An error of a standard decision is thrown on without this log.
+     *
+     * - Parameters:
+     *   - hook: the name of the hook, for the log.
+     *   - call: the call into the mutator.
+     * - Returns: the result of the hook.
+     * - Throws: the error the hook throws.
+     */
+    private static func callHook<T>(_ hook: String, _ call: () throws -> T) throws -> T {
+        let decisions = ApproovStandardDecisions()
+        do {
+            return try ApproovStandardDecisions.withCurrent(decisions, call)
+        } catch {
+            if !decisions.contains(error) {
+                logAbort(hook, error)
+            }
+            throw error
+        }
+    }
+
+    // logs an abort by the app's own code in a mutator hook, with the error type only
+    private static func logAbort(_ hook: String, _ error: Error) {
+        logError("ApproovServiceMutator.\(hook) aborted the request: \(type(of: error))")
+    }
     
     private let mutatorLock = NSLock()
     private var _serviceMutator: ApproovServiceMutator
@@ -230,7 +258,10 @@ import os.log
         }
         
         do {
-            let processedRequest = try mutator(snapshot).handleInterceptorProcessedRequest(urlRequest, changes: changes)
+            let requestMutator = mutator(snapshot)
+            let processedRequest = try Self.callHook("handleInterceptorProcessedRequest") {
+                try requestMutator.handleInterceptorProcessedRequest(urlRequest, changes: changes)
+            }
             
             // Copy back the mutable URLRequest state so custom mutators can change
             // request behavior, not just add or update headers.
@@ -264,7 +295,6 @@ import os.log
             request.allHTTPHeaderFields = processedRequest.allHTTPHeaderFields
             return true
         } catch {
-            ApproovServiceMutatorBridge.logError("Error processing request: \(error.localizedDescription)")
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
             }
@@ -304,7 +334,10 @@ import os.log
         }
         
         do {
-            return try mutator(snapshot).handleInterceptorFetchTokenResult(fetchResult, url: url)
+            let requestMutator = mutator(snapshot)
+            return try Self.callHook("handleInterceptorFetchTokenResult") {
+                try requestMutator.handleInterceptorFetchTokenResult(fetchResult, url: url)
+            }
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
@@ -346,6 +379,7 @@ import os.log
                 ApproovServiceMutatorBridge.logDebug("handleInterceptorFetchTokenResult: abort ignored, not an Approov API domain")
                 return true
             }
+            Self.logAbort("handleInterceptorFetchTokenResult", error)
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
             }
@@ -380,7 +414,10 @@ import os.log
         }
 
         do {
-            return try mutator(snapshot).handleInterceptorHeaderSubstitutionResult(fetchResult, header: header)
+            let requestMutator = mutator(snapshot)
+            return try Self.callHook("handleInterceptorHeaderSubstitutionResult") {
+                try requestMutator.handleInterceptorHeaderSubstitutionResult(fetchResult, header: header)
+            }
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError
@@ -416,7 +453,10 @@ import os.log
         }
 
         do {
-            return try mutator(snapshot).handleInterceptorQueryParamSubstitutionResult(fetchResult, queryKey: queryKey)
+            let requestMutator = mutator(snapshot)
+            return try Self.callHook("handleInterceptorQueryParamSubstitutionResult") {
+                try requestMutator.handleInterceptorQueryParamSubstitutionResult(fetchResult, queryKey: queryKey)
+            }
         } catch {
             if errorPointer != nil {
                 errorPointer?.pointee = error as NSError

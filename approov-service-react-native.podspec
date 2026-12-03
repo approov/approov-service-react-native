@@ -31,10 +31,10 @@ Pod::Spec.new do |s|
   # s.resources = "ios/approov.{config,plist}"
 
   # s.ios.vendored_frameworks = "ios/Approov.xcframework"
-  s.ios.deployment_target  = '11.0'
+  s.ios.deployment_target  = '12.0'
 
   # Dependency on the Approov SDK
-  s.dependency 'approov-ios-sdk', '~> 3.5.3'
+  s.dependency 'approov-ios-sdk', '~> 3.7.0'
   s.dependency 'swift-http-structured-headers', '~> 1.4.0'
   s.frameworks = 'Approov'
 

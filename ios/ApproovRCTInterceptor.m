@@ -741,6 +741,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
         [[ApproovServiceMutatorBridge shared] processRequest:finalRequest
                                                  tokenHeader:tokenHeader
                                                traceIDHeader:traceIDHeader
+                                                     mutator:result.mutator
                                                 errorPointer:&mutatorError];
     if (!mutatorSucceeded) {
       NSString *message = mutatorError.localizedDescription ?:
@@ -752,7 +753,8 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
     // Remember the app's own headers and URL so a redirect can take back out
     // everything Approov added for this destination.
     [PinningURLSessionDelegate recordPreApproovRequest:request
-                                    onProcessedRequest:finalRequest];
+                                    onProcessedRequest:finalRequest
+                                               mutator:result.mutator];
   }
 
   NSString *tokenAfterMutator =
@@ -2483,6 +2485,41 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
     ApproovLogI(
         @"Pinning validation: All active sessions have verified pinning ✓");
   }
+}
+
++ (BOOL)isInterceptorActive {
+  return (_sharedInterceptor != nil) && [_sharedInterceptor areHooksInPlace];
+}
+
+/**
+ * Checks that the interceptor has recorded its hooks and that each one is still the
+ * current implementation of its method. Unlike verifyIMPIntegrity, it logs nothing and
+ * never installs a hook again.
+ *
+ * @return YES if at least one hook is recorded and none was replaced, NO otherwise
+ */
+- (BOOL)areHooksInPlace {
+  [_impTrackingLock lock];
+  NSDictionary<NSString *, NSValue *> *snapshot = [_installedIMPs copy];
+  [_impTrackingLock unlock];
+  if (snapshot.count == 0)
+    return NO;
+  for (NSString *key in snapshot) {
+    // the key is "ClassName.selectorName", or "+ClassName.selectorName" for a class method
+    BOOL isClassMethod = [key hasPrefix:@"+"];
+    NSString *strippedKey = isClassMethod ? [key substringFromIndex:1] : key;
+    NSRange dot = [strippedKey rangeOfString:@"."];
+    if (dot.location == NSNotFound)
+      continue;
+    Class cls = NSClassFromString([strippedKey substringToIndex:dot.location]);
+    SEL sel = NSSelectorFromString([strippedKey substringFromIndex:dot.location + 1]);
+    if (cls == Nil)
+      continue;
+    Method m = isClassMethod ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
+    if ((m == NULL) || (method_getImplementation(m) != [snapshot[key] pointerValue]))
+      return NO;
+  }
+  return YES;
 }
 
 + (NSDictionary *)getIMPIntegrityDiagnostics {

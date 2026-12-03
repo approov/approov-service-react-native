@@ -32,21 +32,23 @@ import Foundation
  *
  * `handleInterceptorFetchTokenResult(_:url:)` applies the bitmask policy. Three
  * outcomes are possible per `ApproovTokenFetchStatus`:
- *   - PROCEED — continue interceptor processing (`return true`).
- *   - FORWARD — issue the request unmodified (`return false`).
- *   - BLOCK   — reject the request by throwing `ApproovServiceError.permanentError`.
+ *   - PROCEED: continue interceptor processing (`return true`).
+ *   - FORWARD: issue the request with no Approov headers (`return false`).
+ *   - BLOCK: reject the request by throwing `ApproovServiceError.permanentError`.
  *
  * A non-maskable baseline always applies:
  *   - `.success`         -> PROCEED
  *   - `.unknownURL`      -> FORWARD
  *   - `.unprotectedURL`  -> FORWARD
  * For every other (failure) status the mask decides: if the status's canonical
- * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed.
+ * bit is set in the mask the request PROCEEDs, otherwise it is BLOCKed. The full
+ * mask (`ALL_BITS`) PROCEEDs on every failure status, also on a status that has
+ * no bit, so it never aborts a request.
  *
  * A blocked status MUST throw `.permanentError` (userInfo type "general"), which
  * the Objective-C interceptor maps to a hard Fail — the exact analogue of the
  * Android `IOException` hard-fail. Returning `false` for a blocked status would
- * instead reach the interceptor's Retry/proceed fallback and diverge from
+ * instead send the request with no Approov headers and diverge from
  * Android; this is a locked design decision.
  *
  * The canonical bit assignment below is name-based and stable; it is mirrored by
@@ -105,6 +107,9 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
         case block
     }
 
+    // the shared mutator behind .ALWAYS_PROCEED
+    static let alwaysProceed = PolicyMutator(proceedMask: ALL_BITS, sign: false)
+
     /** Bitmask of failure statuses that are permitted to PROCEED. */
     let proceedMask: Int32
 
@@ -127,13 +132,34 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
      *   - sign:        `true` to sign the processed request (the default,
      *                  delegating to `ApproovDefaultMessageSigning`), `false` to
      *                  forward the request unmodified and unsigned.
+     *   - useAccountSigning: `true` for the account signature, `false` for the
+     *                  install signature.
      */
-    public init(proceedMask: Int32, sign: Bool = true, useAccountSigning: Bool = false) {
+    public convenience init(proceedMask: Int32, sign: Bool = true, useAccountSigning: Bool = false) {
+        self.init(proceedMask: proceedMask, sign: sign, signatureMode: useAccountSigning ? "account" : "install")
+    }
+
+    /**
+     * Constructs a `PolicyMutator` driven by the supplied proceed bitmask, with
+     * the signatures selected by a signature mode.
+     *
+     * - Parameters:
+     *   - proceedMask:   bitmask of failure-status bits (see the `BIT_*` constants)
+     *                    that should PROCEED rather than BLOCK.
+     *   - sign:          `true` to sign the processed request, `false` to forward
+     *                    the request unmodified and unsigned.
+     *   - signatureMode: "account" for the account signature, "both" for the
+     *                    install and the account signature, anything else for the
+     *                    install signature.
+     */
+    public init(proceedMask: Int32, sign: Bool = true, signatureMode: String) {
         self.proceedMask = proceedMask
         self.sign = sign
         var factory = ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
-        if useAccountSigning {
+        if signatureMode == "account" {
             factory = factory.setUseAccountMessageSigning()
+        } else if signatureMode == "both" {
+            factory = factory.setUseInstallAndAccountMessageSigning()
         }
         self.signer = ApproovDefaultMessageSigning().setDefaultFactory(factory)
     }
@@ -181,8 +207,9 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
      * Computes the policy decision for a status under the supplied proceed mask.
      *
      * The baseline (`.success`, `.unknownURL`, `.unprotectedURL`) is
-     * non-maskable. Every other status PROCEEDs only when its canonical bit is
-     * set in `proceedMask`, otherwise it is BLOCKed (fails closed).
+     * non-maskable. Under the full mask (`ALL_BITS`) every other status PROCEEDs.
+     * Under any other mask a status PROCEEDs only when its canonical bit is set
+     * in `proceedMask`, otherwise it is BLOCKed (fails closed).
      *
      * - Parameters:
      *   - proceedMask: bitmask of failure-status bits permitted to PROCEED.
@@ -196,6 +223,10 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
         case .unknownURL, .unprotectedURL:
             return .forward
         default:
+            // the full mask never aborts a request, also for a status with no bit
+            if proceedMask == ALL_BITS {
+                return .proceed
+            }
             let bit = bitFor(status)
             if bit != 0 && (proceedMask & bit) != 0 {
                 return .proceed
@@ -226,43 +257,26 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
         case .forward:
             return false
         case .block:
-            throw ApproovServiceError.permanentError(message: "PolicyMutator blocked: " + Approov.string(from: status))
-        }
-    }
-
-    private func handleInterceptorSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
-                                                     context: String) throws -> Bool {
-        let status = approovResults.status
-        switch PolicyMutator.decideFor(proceedMask, status) {
-        case .proceed:
-            return status == .success
-        case .forward:
-            return false
-        case .block:
-            throw ApproovServiceError.permanentError(message: "PolicyMutator blocked \(context): " + Approov.string(from: status))
+            throw ApproovStandardDecisions.made(.permanentError(message: "PolicyMutator blocked: " + Approov.string(from: status)))
         }
     }
 
     /**
-     * Applies the bitmask policy to interceptor header-substitution results. A
-     * masked failure skips the substitution and lets the request continue without
-     * the secure value; an unmasked failure blocks the request.
+     * Decides a header substitution: substitute on SUCCESS only. The mask does not apply, as a
+     * PolicyMutator never aborts a request because of a secure string.
      */
     public func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                           header: String) throws -> Bool {
-        return try handleInterceptorSubstitutionResult(approovResults,
-                                                       context: "header substitution for \(header)")
+        return standardSubstitution(approovResults)
     }
 
     /**
-     * Applies the bitmask policy to interceptor query-parameter substitution
-     * results. A masked failure skips the substitution and lets the request
-     * continue without the secure value; an unmasked failure blocks the request.
+     * Decides a query parameter substitution: substitute on SUCCESS only. The mask does not apply, as
+     * a PolicyMutator never aborts a request because of a secure string.
      */
     public func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                               queryKey: String) throws -> Bool {
-        return try handleInterceptorSubstitutionResult(approovResults,
-                                                       context: "query parameter substitution for \(queryKey)")
+        return standardSubstitution(approovResults)
     }
 
     /**
@@ -281,5 +295,12 @@ public final class PolicyMutator: ApproovServiceMutator, CustomStringConvertible
     public func handleInterceptorProcessedRequest(_ request: URLRequest,
                                                   changes: ApproovRequestMutations) throws -> URLRequest {
         return sign ? try signer.handleInterceptorProcessedRequest(request, changes: changes) : request
+    }
+}
+
+public extension ApproovServiceMutator where Self == PolicyMutator {
+    // the decisions that never abort a request, leaving your backend to decide; requests are not signed
+    static var ALWAYS_PROCEED: PolicyMutator {
+        return PolicyMutator.alwaysProceed
     }
 }

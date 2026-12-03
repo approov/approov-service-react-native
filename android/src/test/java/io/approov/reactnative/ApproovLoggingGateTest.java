@@ -116,7 +116,7 @@ public class ApproovLoggingGateTest {
             if (name.equals("ApproovUtils.m"))
                 sink = "static void ApproovLogWithType(";
             else if (name.equals("ApproovServiceMutatorBridge.swift"))
-                sink = "static func logError(";
+                sink = "private static func log(_ level: Int";
             raw.addAll(matches(file, codeWithout(source, sink), RAW_IOS_LOG));
         }
         assertEquals("raw logging bypasses setLogLevel: " + raw, 0, raw.size());

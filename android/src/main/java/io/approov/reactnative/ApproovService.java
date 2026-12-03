@@ -44,6 +44,7 @@ import com.facebook.react.modules.network.CookieJarContainer;
 import com.facebook.react.modules.network.CustomClientBuilder;
 import com.facebook.react.modules.network.ReactCookieJarContainer;
 
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Interceptor;
 import okhttp3.CertificatePinner;
@@ -65,6 +66,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.CookieHandler;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -73,6 +78,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -121,15 +127,15 @@ public class ApproovService extends ReactContextBaseJavaModule {
     // any initial configuration used in order to detect a difference
     private static String initialConfig = null;
 
+    // the ARC of the most recent token, secure string or custom JWT fetch made by this layer, or
+    // empty if none carried one
+    private static volatile String lastARC = "";
+
     // the application context used for certain framework calls
     private Context applicationContext;
 
     // true if the host app is debuggable, which gates forwarding of local development hosts
     private final boolean appDebuggable;
-
-    // flag indicating if there is a pending prefetch to be executed upon
-    // initialization
-    private boolean pendingPrefetch;
 
     // application config options
     private boolean useApproovStatusIfNoToken;
@@ -293,6 +299,18 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
+     * Gets the service mutator for a request: the one tagged on it when the application
+     * interceptor first processed it, or the active one if it carries none.
+     *
+     * @param request is the request
+     * @return the service mutator for the request (never null)
+     */
+    static ApproovServiceMutator mutatorFor(Request request) {
+        ApproovServiceMutator mutator = request.tag(ApproovServiceMutator.class);
+        return (mutator != null) ? mutator : getServiceMutator();
+    }
+
+    /**
      * Selects the active service mutator from JavaScript.
      *
      * <p>A {@code mask} equal to {@link #MUTATOR_PRESET_DEFAULT} restores the
@@ -308,6 +326,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
      * @param maskDouble the proceed bitmask (bridged as a double), or
      *                   {@link #MUTATOR_PRESET_DEFAULT} to restore the default
      * @param signatureMode {@code "account"} to produce the account signature,
+     *                   {@code "both"} for the install and the account signatures,
      *                   anything else (normally {@code "install"}) for the install
      *                   signature; ignored when {@code sign} is false or for
      *                   {@link #MUTATOR_PRESET_DEFAULT}
@@ -348,13 +367,139 @@ public class ApproovService extends ReactContextBaseJavaModule {
             if (mask == MUTATOR_PRESET_DEFAULT) {   // restore out-of-box default mutator (sign flag N/A)
                 setServiceMutator(null);
             } else {
-                setServiceMutator(new PolicyMutator(mask, sign, "account".equals(signatureMode)));
+                setServiceMutator(new PolicyMutator(mask, sign, signatureMode));
             }
             log(LOG_DEBUG, TAG, "setServiceMutatorType mask=" + Integer.toBinaryString(mask) + " sign=" + sign);
             promise.resolve(null);
         } catch (Exception e) {
             promise.reject("setServiceMutatorType", e.getMessage(), e);
         }
+    }
+
+    // a call into the installed service mutator
+    interface MutatorHook<T> {
+        T call() throws ApproovException;
+    }
+
+    // the exceptions raised by the standard request decisions during the mutator hook call in
+    // progress on this thread, or null outside a hook call
+    private static final ThreadLocal<Set<Throwable>> standardDecisions = new ThreadLocal<>();
+
+    /**
+     * Records an exception raised by a standard request decision (the interface defaults of
+     * ApproovServiceMutator and the decisions of PolicyMutator) during the hook call in progress on
+     * this thread, so that callMutator recognizes it whether the installed mutator inherited or
+     * called the decision. Outside a hook call it only returns the exception.
+     *
+     * @param e is the exception the decision raises
+     * @return the exception, to be thrown
+     */
+    static <E extends ApproovException> E standardDecision(E e) {
+        Set<Throwable> made = standardDecisions.get();
+        if (made != null)
+            made.add(e);
+        return e;
+    }
+
+    /**
+     * Converts a runtime exception thrown by a service mutator hook into the layer's network
+     * exception and logs it at error level, naming the hook. OkHttp rethrows an unchecked exception
+     * from an interceptor on its dispatcher thread, which ends the app, so the exception must fail
+     * only the request. Only the exception class is logged, as a message can quote a header value.
+     *
+     * @param hook is the name of the hook that failed
+     * @param e is the exception the hook threw
+     * @return the exception that fails the request, with the original as its cause
+     */
+    static ApproovException mutatorFailure(String hook, RuntimeException e) {
+        String message = "ApproovServiceMutator." + hook + " failed: " + e.getClass().getName();
+        log(LOG_ERROR, TAG, message);
+        return new ApproovException(message, e);
+    }
+
+    /**
+     * Logs an abort by an app's own service mutator hook at error level, naming the hook, and gives
+     * back the exception unchanged so that the request fails with it. Only the exception class is
+     * logged, as a message can quote a header value.
+     *
+     * @param hook is the name of the hook that aborted the request
+     * @param e is the exception the hook threw
+     * @return the same exception, to be thrown
+     */
+    static ApproovException mutatorAbort(String hook, ApproovException e) {
+        log(LOG_ERROR, TAG, "ApproovServiceMutator." + hook + " aborted the request: " + e.getClass().getName());
+        return e;
+    }
+
+    /**
+     * Calls a hook of the installed service mutator on the request path. An exception raised by a
+     * standard decision may be ignored, in which case null is returned. This is used where the
+     * standard decisions never abort a request but an app's own hook may, such as for a token
+     * fetch failure for a host that is not an Approov API domain. A runtime exception from the hook
+     * fails the request (see mutatorFailure).
+     *
+     * @param hook is the name of the hook, for the log
+     * @param call is the call into the mutator
+     * @param ignoreStandard is true if an exception raised by a standard decision is to be ignored
+     * @return the result of the hook, or null if an exception raised by a standard decision was ignored
+     * @throws ApproovException if the hook throws one that is not ignored, or a runtime exception
+     */
+    static <T> T callMutator(String hook, MutatorHook<T> call, boolean ignoreStandard) throws ApproovException {
+        Set<Throwable> previous = standardDecisions.get();
+        Set<Throwable> made = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        standardDecisions.set(made);
+        try {
+            return call.call();
+        } catch (ApproovException e) {
+            if (made.contains(e)) {
+                if (ignoreStandard)
+                    return null;
+                throw e;
+            }
+            throw mutatorAbort(hook, e);
+        } catch (RuntimeException e) {
+            throw mutatorFailure(hook, e);
+        } finally {
+            if (previous == null)
+                standardDecisions.remove();
+            else
+                standardDecisions.set(previous);
+        }
+    }
+
+    /**
+     * Determines if a host is an Approov API domain, that is a key of the SDK public-key-sha256 pin
+     * set other than the "*" managed trust roots key, compared without regard to case and ignoring
+     * one trailing dot. An empty pin set, or one the SDK fails to provide, lists no host. This only
+     * decides what happens to a request whose token fetch failed, as one to a host that is not
+     * listed is sent untouched unless the app's own mutator aborts it.
+     *
+     * @param host is the request host
+     * @return true if the host is a key of the pin set, false otherwise
+     */
+    static boolean isApproovApiHost(String host) {
+        Map<String, List<String>> pins;
+        try {
+            pins = Approov.getPins("public-key-sha256");
+        } catch (RuntimeException e) {
+            // a pin set that cannot be read lists no host
+            log(LOG_ERROR, TAG, "Approov SDK getPins failed: " + e);
+            return false;
+        }
+        if (pins == null)
+            return false;
+        String wanted = normalizeHost(host);
+        for (String domain : pins.keySet()) {
+            if ((domain != null) && !domain.equals("*") && normalizeHost(domain).equals(wanted))
+                return true;
+        }
+        return false;
+    }
+
+    // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed
+    static String normalizeHost(String host) {
+        String lower = host.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".") ? lower.substring(0, lower.length() - 1) : lower;
     }
 
     /**
@@ -556,7 +701,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
         super(reactContext);
         applicationContext = reactContext;
         appDebuggable = isDebuggable(reactContext);
-        pendingPrefetch = false;
         suppressLoggingUnknownURL = false;
         sessionMetadataCollectionEnabled = true;
         approovTokenHeader = APPROOV_TOKEN_HEADER;
@@ -592,11 +736,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
             // load any properties and apply them
             Properties props = loadApproovProps();
             if (props != null) {
-                // perform a background prefetch if that is requested in the properties
-                String prefetch = props.getProperty("init.prefetch");
-                if ((prefetch != null) && (prefetch.length() != 0) && Boolean.parseBoolean(prefetch))
-                    prefetch();
-
                 // set any alternative token header name and prefix
                 String header = props.getProperty("token.name");
                 if ((header != null) && (header.length() != 0)) {
@@ -1185,6 +1324,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
                             "re-apply it after initialize if it is still required");
                 isInitialized = false;
                 initialConfig = null;
+                lastARC = "";
                 useApproovStatusIfNoToken = false;
                 // the defaults, or what approov.props set at launch
                 approovTokenHeader = (launchTokenHeader != null) ? launchTokenHeader : APPROOV_TOKEN_HEADER;
@@ -1211,10 +1351,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
                 log(LOG_INFO, TAG, "initialized on deviceID " + Approov.getDeviceID());
             } else {
                 log(LOG_INFO, TAG, "initialized without Approov SDK");
-            }
-            if (pendingPrefetch) {
-                prefetch();
-                pendingPrefetch = false;
             }
             promise.resolve(null);
         } catch (IllegalArgumentException e) {
@@ -1271,9 +1407,11 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Gets the last ARC (Attestation Response Code) code.
-     *
-     * Always resolves with a string (ARC or empty string).
+     * Gets the Attestation Response Code (ARC) from the most recent token, secure string or custom
+     * JWT fetch made by this layer, either by the interceptor or by a direct method. It performs no
+     * fetch of its own, so it can be read after a rejected request to correlate with your backend
+     * API. An empty string is resolved if no fetch has been made since initialization, if the last
+     * fetch carried no ARC, or if ARC is not enabled for the account.
      *
      * @param promise React Native promise to resolve with ARC string or empty
      *                string
@@ -1281,52 +1419,18 @@ public class ApproovService extends ReactContextBaseJavaModule {
     @ReactMethod
     public void getLastARC(Promise promise) {
         log(LOG_INFO, TAG, "ApproovService: getLastARC");
-        if (!isInitialized || !isApproovEnabled()) {
-            promise.resolve("");
-            return;
-        }
+        promise.resolve(lastARC);
+    }
 
-        // Get the dynamic pins from Approov
-        Map<String, List<String>> approovPins = Approov.getPins("public-key-sha256");
-        if (approovPins == null || approovPins.isEmpty()) {
-            log(LOG_ERROR, TAG, "ApproovService: no host pinning information available");
-            promise.resolve("");
-            return;
-        }
-        // The approovPins contains a map of hostnames to pin strings. Skip '*' and use
-        // another hostname if available.
-        String hostname = null;
-        for (String key : approovPins.keySet()) {
-            if (!"*".equals(key)) {
-                hostname = key;
-                break;
-            }
-        }
-        if (hostname != null) {
-            try {
-                final String fetchURL = hostname.contains("://") ? hostname : "https://" + hostname;
-                Approov.fetchApproovToken(new Approov.TokenFetchCallback() {
-                    @Override
-                    public void approovCallback(Approov.TokenFetchResult result) {
-                        if (result.getToken() != null && !result.getToken().isEmpty()) {
-                            String arc = result.getARC();
-                            if (arc != null) {
-                                promise.resolve(arc);
-                                return;
-                            }
-                        }
-                        log(LOG_INFO, TAG, "ApproovService: ARC code unavailable");
-                        promise.resolve("");
-                    }
-                }, fetchURL);
-            } catch (Exception e) {
-                log(LOG_ERROR, TAG, "ApproovService: error fetching ARC", e);
-                promise.resolve("");
-            }
-        } else {
-            log(LOG_INFO, TAG, "ApproovService: ARC code unavailable");
-            promise.resolve("");
-        }
+    /**
+     * Records the ARC of a fetch result as the most recent one. An empty or null ARC clears the
+     * previous value, as the ARC belongs to the last fetch.
+     *
+     * @param approovResults is the fetch result, or null if the fetch failed without a result
+     */
+    static void recordLastARC(Approov.TokenFetchResult approovResults) {
+        String arc = (approovResults != null) ? approovResults.getARC() : null;
+        lastARC = (arc != null) ? arc : "";
     }
 
     /**
@@ -1363,21 +1467,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Sets a flag indicating if the network interceptor should allow requests when
-     * the Approov token fetch fails
-     * due to a networking issue. If this is set then the request is allowed to
-     * proceed without adding a token,
-     * which means the app can use its own user feedback if the backend cannot be
-     * reached. In this case, we
-     * simply log an info message indicating that this function was called, but it
-     * is no longer used.
-     */
-    @ReactMethod
-    public synchronized void setProceedOnNetworkFail() {
-        log(LOG_WARN, TAG, "setProceedOnNetworkFail has been deprecated and does nothing");
-    }
-
-    /**
      * Sets a flag indicating if the Approov fetch status should be used as the
      * token header value if the actual token fetch fails or returns an empty token.
      *
@@ -1387,17 +1476,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     public synchronized void setUseApproovStatusIfNoToken(boolean shouldUse) {
         log(LOG_DEBUG, TAG, "setUseApproovStatusIfNoToken " + shouldUse);
         setUseApproovStatusIfNoTokenInternal(shouldUse);
-    }
-
-    /**
-     * Determines if requests should proceed on a network fail or not.
-     * 
-     * @return true if requests should proceed after a network fail
-     * @deprecated Always returns false
-     */
-    @Deprecated
-    public synchronized boolean isProceedOnNetworkFail() {
-        return false;
     }
 
     /**
@@ -1675,12 +1753,111 @@ public class ApproovService extends ReactContextBaseJavaModule {
     @ReactMethod
     public synchronized void addSubstitutionQueryParam(String key) {
         try {
-            Pattern pattern = Pattern.compile("[\\?&]" + key + "=([^&;]+)");
+            Pattern pattern = substitutionQueryPattern(key);
             substitutionQueryParams.put(key, pattern);
             log(LOG_DEBUG, TAG, "addSubstitutionQueryParam " + key);
         } catch (PatternSyntaxException e) {
             log(LOG_ERROR, TAG, "addSubstitutionQueryParam " + key + " error: " + e.getMessage());
         }
+    }
+
+    /**
+     * Builds the pattern that finds a substitution query parameter and its value in a URL. The key is
+     * matched as a literal string, so that a key such as "a.b" never matches another parameter.
+     *
+     * @param key is the query parameter key name
+     * @return the pattern, whose group 1 is the value
+     */
+    static Pattern substitutionQueryPattern(String key) {
+        return Pattern.compile("[\\?&]" + Pattern.quote(key) + "=([^&;]+)");
+    }
+
+    /**
+     * Determines if a header can carry a value unchanged: only tab and printable ASCII.
+     * OkHttp refuses any other character with an exception that quotes the value.
+     *
+     * @param value is the value
+     * @return true if a header carries the value unchanged
+     */
+    static boolean isSafeHeaderValue(String value) {
+        if (value == null)
+            return true;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c != '\t') && ((c < 0x20) || (c > 0x7e)))
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * Determines if a header carries a whole value unchanged: only tab and printable ASCII, and no
+     * space or tab at either end, which OkHttp trims and a receiver strips (RFC 9110 section 5.5).
+     *
+     * @param value is the whole header value, after any required prefix
+     * @return true if a header carries the value unchanged
+     */
+    static boolean isCarriedInHeader(String value) {
+        if (!isSafeHeaderValue(value))
+            return false;
+        if (value.isEmpty())
+            return true;
+        char first = value.charAt(0);
+        char last = value.charAt(value.length() - 1);
+        return (first != ' ') && (first != '\t') && (last != ' ') && (last != '\t');
+    }
+
+    /**
+     * Determines if a URL carries a secure string unchanged in the given occurrence of a query
+     * parameter, reading it back from the query as OkHttp stores it. A value OkHttp drops
+     * characters from, or one that changes the structure of the URL, such as one holding "&" or "#",
+     * is not carried unchanged.
+     *
+     * @param url is the URL with the secure string substituted
+     * @param pattern is the pattern of the query parameter
+     * @param occurrence is the index of the occurrence of the parameter that was substituted
+     * @param secureString is the secure string
+     * @return true if the URL carries the secure string as it is or percent-encoded
+     */
+    static boolean isCarriedInQuery(String url, Pattern pattern, int occurrence, String secureString) {
+        HttpUrl parsed = HttpUrl.parse(url);
+        if ((parsed == null) || (parsed.encodedQuery() == null))
+            return false;
+        Matcher stored = pattern.matcher("?" + parsed.encodedQuery());
+        String value = null;
+        for (int i = 0; i <= occurrence; i++) {
+            if (!stored.find())
+                return false;
+            value = stored.group(1);
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20) || (c > 0x7e))
+                return false;
+        }
+        return value.equals(secureString) || secureString.equals(percentDecode(value));
+    }
+
+    // decodes a percent-encoded UTF-8 value, or returns null if it is not validly encoded
+    private static String percentDecode(String value) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '%') {
+                if (i + 2 >= value.length())
+                    return null;
+                int high = Character.digit(value.charAt(i + 1), 16);
+                int low = Character.digit(value.charAt(i + 2), 16);
+                if ((high < 0) || (low < 0))
+                    return null;
+                bytes.write((high << 4) | low);
+                i += 2;
+            } else {
+                byte[] encoded = String.valueOf(c).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                bytes.write(encoded, 0, encoded.length);
+            }
+        }
+        return new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /**
@@ -1768,31 +1945,6 @@ public class ApproovService extends ReactContextBaseJavaModule {
     }
 
     /**
-     * Performs a prefetch in the background. The domain "approov.io" is simply used
-     * to initiate the
-     * fetch and does not need to be a valid API for the account. This method can be
-     * used to lower the
-     * effective latency of a subsequent token fetch or secure strings lookup by
-     * starting the operation
-     * earlier so the subsequent fetch should be able to use cached results. If this
-     * is called prior
-     * to the initialization then a pending prefetch is setup to be executed just
-     * after initialization.
-     */
-    @ReactMethod
-    public synchronized void prefetch() {
-        if (isApproovEnabled()) {
-            log(LOG_INFO, TAG, "prefetch initiated");
-            Approov.fetchApproovToken(new PrefetchHandler(), "approov.io");
-        } else if (isInitialized) {
-            log(LOG_INFO, TAG, "prefetch bypassed because Approov is disabled");
-        } else {
-            log(LOG_INFO, TAG, "prefetch pending");
-            pendingPrefetch = true;
-        }
-    }
-
-    /**
      * Gets the signature for the given message. This uses an account specific
      * message signing key.
      *
@@ -1840,99 +1992,82 @@ public class ApproovService extends ReactContextBaseJavaModule {
         }
     }
 
-    /**
-     * Callback handler for prefetching. We simply log as we don't need the token
-     * itself, as it will be returned as a cached value on a subsequent token fetch.
-     */
-    final class PrefetchHandler implements Approov.TokenFetchCallback {
-        @Override
-        public void approovCallback(Approov.TokenFetchResult result) {
-            if ((result.getStatus() == Approov.TokenFetchStatus.SUCCESS) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_URL) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.UNPROTECTED_URL)) {
-                log(LOG_INFO, TAG, "prefetch success");
-            } else {
-                log(LOG_INFO, TAG, "prefetch failure: " + result.getStatus().toString());
-            }
-        }
+    // set once the use of the device clock for a signature time has been reported
+    private static final AtomicBoolean signatureClockFallbackReported = new AtomicBoolean(false);
+
+    // clears the once per process flag of the device clock report
+    static void resetSignatureClockFallbackForTesting() {
+        signatureClockFallbackReported.set(false);
     }
 
     /**
-     * Performs a precheck to determine if the app will pass attestation. This
-     * requires secure
-     * strings to be enabled for the account, although no strings need to be set up.
-     * The promise
-     * will be rejected if there is some problem. The promise rejection
-     * userInfo.type will be
-     * "network" for networking issues where a user initiated retry of the operation
-     * should be
-     * allowed. If the attestation is rejected then the type will be "rejected" and
-     * then
-     * userInfo.rejectionARC and userInfo.rejectionReasons may provide additional
-     * information about
-     * the Approov rejection.
-     * 
-     * @param promise to be fulfilled once the precheck is completed
+     * Gets the time for the created and expires message signature parameters. This is the server adjusted
+     * time from the Approov SDK, so that it agrees with the clock of your backend API, when Approov is
+     * enabled and the SDK provides it. Otherwise it is the device clock.
+     *
+     * @return the signature time in milliseconds since the epoch
+     */
+    static long signatureTimeMillis() {
+        long serverTime = 0;
+        if (isInitialized && (initialConfig != null) && !initialConfig.isEmpty()) {
+            try {
+                serverTime = Approov.getServerAdjustedCurrentTimeMS();
+            } catch (RuntimeException | LinkageError e) {
+                // the device clock is used below
+                serverTime = 0;
+            }
+        }
+        if (serverTime > 0)
+            return serverTime;
+        if (signatureClockFallbackReported.compareAndSet(false, true))
+            log(LOG_WARN, TAG, "Message signing: server adjusted time is not available. The device clock is used.");
+        return System.currentTimeMillis();
+    }
+
+    /**
+     * Gets the current time adjusted to the clock of the Approov servers. Use it to set times that your
+     * backend API checks, as the device clock can be wrong.
+     *
+     * @param promise to be fulfilled with the time in milliseconds since the epoch, or rejected if
+     *                Approov is not initialized or not enabled
      */
     @ReactMethod
-    public void precheck(Promise promise) {
-        if (!isInitialized) {
-            promise.reject("approov_error", "Approov is not initialized", getErrorUserInfo(false));
+    public void getServerAdjustedCurrentTimeMS(Promise promise) {
+        if (!isInitialized()) {
+            promise.reject("getServerAdjustedCurrentTimeMS", "Approov is not initialized", getErrorUserInfo(false));
             return;
         }
         if (!isApproovEnabled()) {
-            promise.reject("approov_error", "Approov is disabled", getErrorUserInfo(false));
+            promise.reject("getServerAdjustedCurrentTimeMS", "Approov is disabled", getErrorUserInfo(false));
             return;
         }
         try {
-            Approov.fetchSecureString(new PrecheckHandler(promise), "precheck-dummy-key", null);
+            long time = Approov.getServerAdjustedCurrentTimeMS();
+            if (time <= 0)
+                time = System.currentTimeMillis();
+            promise.resolve((double) time);
         } catch (IllegalStateException e) {
-            promise.reject("precheck", "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
-        } catch (IllegalArgumentException e) {
-            promise.reject("precheck", "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
+            promise.reject("getServerAdjustedCurrentTimeMS", "IllegalState: " + e.getMessage(),
+                    getErrorUserInfo(false));
+        } catch (RuntimeException | LinkageError e) {
+            // a React method that throws ends the app, so any other SDK failure rejects the promise
+            promise.reject("getServerAdjustedCurrentTimeMS", e.getClass().getName() + ": " + e.getMessage(),
+                    getErrorUserInfo(false));
         }
     }
 
     /**
-     * Callback handler for prechecking that fulfills the provided promise when
-     * complete.
+     * Does nothing. precheck is obsolete and will be removed in a future major version. It makes no Approov fetch, logs a
+     * warning, and resolves the promise.
+     *
+     * @param promise is resolved at once
+     * @deprecated precheck is obsolete and will be removed in a future major version
      */
-    final class PrecheckHandler implements Approov.TokenFetchCallback {
-        // promise to be fulflled by the handler
-        private Promise promise;
-
-        /**
-         * Construct a new PrecheckHandler.
-         * 
-         * @param promise is the Promise to be fulfilled by the handler
-         */
-        public PrecheckHandler(Promise promise) {
-            this.promise = promise;
-        }
-
-        @Override
-        public void approovCallback(Approov.TokenFetchResult result) {
-            if (result.getStatus() == Approov.TokenFetchStatus.UNKNOWN_KEY)
-                log(LOG_INFO, TAG, "precheck: passed");
-            else
-                log(LOG_INFO, TAG, "precheck: " + result.getStatus().toString());
-            if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
-                // the precheck is rejected
-                promise.reject("precheck", "precheck: REJECTED " + result.getARC() + " " + result.getRejectionReasons(),
-                        getRejectionUserInfo(result.getARC(), result.getRejectionReasons()));
-            else if ((result.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
-                    (result.getStatus() == Approov.TokenFetchStatus.MITM_DETECTED))
-                // we are unable to complete the precheck due to network conditions
-                promise.reject("precheck", "precheck: " + result.getStatus().toString(), getErrorUserInfo(true));
-            else if ((result.getStatus() != Approov.TokenFetchStatus.SUCCESS) &&
-                    (result.getStatus() != Approov.TokenFetchStatus.UNKNOWN_KEY))
-                // we are unable to complete the precheck due to a more permanent error
-                promise.reject("precheck", "precheck: " + result.getStatus().toString(), getErrorUserInfo(false));
-            else
-                // notify that the precheck is now complete
-                promise.resolve(null);
-        }
+    @Deprecated
+    @ReactMethod
+    public void precheck(Promise promise) {
+        log(LOG_WARN, TAG, "precheck is obsolete. It does nothing and will be removed in a future major version");
+        promise.resolve(null);
     }
 
     /**
@@ -2046,6 +2181,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchToken: " + result.getStatus().toString());
             if ((result.getStatus() == Approov.TokenFetchStatus.NO_NETWORK) ||
                     (result.getStatus() == Approov.TokenFetchStatus.POOR_NETWORK) ||
@@ -2076,24 +2212,49 @@ public class ApproovService extends ReactContextBaseJavaModule {
      * @param promise to be fulfilled with the signature
      */
     @ReactMethod
-    public void getMessageSignature(String message, Promise promise) {
+    public void getAccountMessageSignature(String message, Promise promise) {
+        resolveAccountSignature("getAccountMessageSignature", message, promise);
+    }
+
+    // resolves the account signature of a message, naming the method that was called in a rejection and log
+    private void resolveAccountSignature(String method, String message, Promise promise) {
         if (!isApproovEnabled()) {
-            log(LOG_ERROR, TAG, "getMessageSignature: Approov is not enabled");
-            promise.reject("getMessageSignature", "Approov is not enabled", getErrorUserInfo(false));
+            log(LOG_ERROR, TAG, method + ": Approov is not enabled");
+            promise.reject(method, "Approov is not enabled", getErrorUserInfo(false));
             return;
         }
         try {
             String signature = Approov.getMessageSignature(message);
-            log(LOG_DEBUG, TAG, "getMessageSignature");
+            log(LOG_DEBUG, TAG, method);
             if (signature == null)
-                promise.reject("getMessageSignature", "no signature available", getErrorUserInfo(false));
+                promise.reject(method, "no signature available", getErrorUserInfo(false));
             else
                 promise.resolve(signature);
         } catch (IllegalStateException e) {
-            promise.reject("getMessageSignature", "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
+            promise.reject(method, "IllegalState: " + e.getMessage(), getErrorUserInfo(false));
         } catch (IllegalArgumentException e) {
-            promise.reject("getMessageSignature", "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
+            promise.reject(method, "IllegalArgument: " + e.getMessage(), getErrorUserInfo(false));
         }
+    }
+
+    // true once the deprecation warning of getMessageSignature has been logged
+    private static final AtomicBoolean messageSignatureDeprecationLogged =
+            new AtomicBoolean();
+
+    /**
+     * Gets the account signature for the given message, as getAccountMessageSignature does. The first call in
+     * the process logs a deprecation warning.
+     *
+     * @param message is the message whose content is to be signed
+     * @param promise to be fulfilled with the signature
+     * @deprecated use getAccountMessageSignature
+     */
+    @Deprecated
+    @ReactMethod
+    public void getMessageSignature(String message, Promise promise) {
+        if (messageSignatureDeprecationLogged.compareAndSet(false, true))
+            log(LOG_WARN, TAG, "getMessageSignature is deprecated: use getAccountMessageSignature");
+        resolveAccountSignature("getMessageSignature", message, promise);
     }
 
     /**
@@ -2188,6 +2349,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchSecureString " + type + " for " + key + ": " + result.getStatus().toString());
             if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
                 // the secure string fetch has been rejected
@@ -2272,6 +2434,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public void approovCallback(Approov.TokenFetchResult result) {
+            recordLastARC(result);
             log(LOG_INFO, TAG, "fetchCustomJWT: " + result.getStatus().toString());
             if (result.getStatus() == Approov.TokenFetchStatus.REJECTED)
                 // the custom JWT fetch has been rejected

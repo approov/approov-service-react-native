@@ -167,7 +167,10 @@ public class ApproovInterceptorTest {
 
     @Before
     public void setUp() throws Exception {
+        // api.example.com is listed in the SDK pin set with no pins, so that it is an Approov API
+        // domain for token fetch failures
         MiniSdkHarness.loadScenario("\"protectedDomains\": [\"api.example.com\"],"
+                + "\"pins\": {\"public-key-sha256\": {\"api.example.com\": []}},"
                 + "\"initialSecureStrings\": {\"header-secret\": \"live-header-secret\", \"query-secret\": \"live-query-secret\"}");
         ApproovService initialized = MiniSdkHarness.initializedService(MiniSdkHarness.reactContext());
         initialized.setTokenHeader("Approov-Token", "Bearer ");
@@ -274,13 +277,10 @@ public class ApproovInterceptorTest {
         String url = "http://10.0.2.2:8081/symbolicate";
         when(chain.request()).thenReturn(request(url));
 
-        // the mini-SDK answers BAD_URL for a cleartext URL, which stops the request; what matters
-        // here is that the host was not skipped as a development host
-        try {
-            interceptor.intercept(chain);
-        } catch (IOException expected) {
-            // BAD_URL
-        }
+        // the mini-SDK answers BAD_URL for a cleartext URL, and the host is not an Approov API
+        // domain so the request is forwarded; what matters here is that the host was not skipped
+        // as a development host
+        interceptor.intercept(chain);
         sdk.verify(() -> Approov.fetchApproovTokenAndWait(url));
     }
 
@@ -313,7 +313,7 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void successWithEmptyTokenOmitsTokenAndTraceHeaders() throws Exception {
+    public void successWithEmptyTokenSendsThePrefixAndTheEmptyTraceID() throws Exception {
         // the mini-SDK always issues a token on SUCCESS, so the empty result is stubbed
         Approov.TokenFetchResult empty = mock(Approov.TokenFetchResult.class);
         when(empty.getStatus()).thenReturn(Approov.TokenFetchStatus.SUCCESS);
@@ -325,8 +325,9 @@ public class ApproovInterceptorTest {
 
         Response response = interceptor.intercept(chain);
 
-        assertNull(response.request().header("Approov-Token"));
-        assertNull(response.request().header("Approov-TraceID"));
+        // the "Bearer " prefix with an empty token, which OkHttp trims as it sets the header
+        assertEquals("Bearer", response.request().header("Approov-Token"));
+        assertEquals("", response.request().header("Approov-TraceID"));
     }
 
     @Test
@@ -375,13 +376,60 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void noApproovServiceFallsThroughWithoutAddingATokenByDefault() throws Exception {
+    public void secretsOnlyApiGetsSecureStringsWithoutApproovHeaders() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://api.example.com/reply?secret=query-secret")
+            .header("Api-Key", "Bearer header-secret")
+            .build();
+        when(chain.request()).thenReturn(request);
+        service.addSubstitutionHeader("Api-Key", "Bearer ");
+        service.addSubstitutionQueryParam("secret");
+        nextAttestation("fetchApproovToken", "\"status\": \"UNPROTECTED_URL\"");
+
+        Response response = interceptor.intercept(chain);
+
+        Request proceeded = response.request();
+        assertEquals("Bearer live-header-secret", proceeded.header("Api-Key"));
+        assertTrue(proceeded.url().toString().contains("secret=live-query-secret"));
+        assertNull(proceeded.header("Approov-Token"));
+        assertNull(proceeded.header("Approov-TraceID"));
+    }
+
+    @Test
+    public void networkFailureForAHostNotInThePinSetIsForwardedUntouched() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://other.example.com/data")
+            .header("X-App", "value")
+            .build();
+        when(chain.request()).thenReturn(request);
+        nextAttestation("fetchApproovToken", "\"status\": \"NO_NETWORK\"");
+
+        Response response = interceptor.intercept(chain);
+
+        assertForwardedUntouched(request, response.request());
+    }
+
+    @Test
+    public void noApproovServiceProceedsWithAnEmptyTokenByDefault() throws Exception {
         when(chain.request()).thenReturn(request(API));
         nextAttestation("fetchApproovToken", "\"status\": \"NO_APPROOV_SERVICE\"");
 
         Response response = interceptor.intercept(chain);
 
-        assertFalse(response.request().headers().names().contains("Approov-Token"));
+        // the "Bearer " prefix with an empty token, which OkHttp trims as it sets the header
+        assertEquals("Bearer", response.request().header("Approov-Token"));
+        assertNotNull(response.request().header("Approov-TraceID"));
+    }
+
+    @Test
+    public void networkFailureProceedsWithTheStatusWhenTheOptionIsSet() throws Exception {
+        when(chain.request()).thenReturn(request(API));
+        service.setUseApproovStatusIfNoToken(true);
+        nextAttestation("fetchApproovToken", "\"status\": \"NO_NETWORK\"");
+
+        Response response = interceptor.intercept(chain);
+
+        assertEquals("Bearer NO_NETWORK", response.request().header("Approov-Token"));
     }
 
     @Test
@@ -490,7 +538,7 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void headerSubstitutionNetworkFailureSkipsTheSubstitutionButStillProceeds() throws Exception {
+    public void headerSubstitutionNetworkFailureSendsTheStatusAndProceeds() throws Exception {
         Request request = new Request.Builder()
             .url(API)
             .header("Api-Key", "Bearer header-secret")
@@ -501,13 +549,14 @@ public class ApproovInterceptorTest {
 
         Response response = interceptor.intercept(chain);
 
-        assertEquals("Bearer header-secret", response.request().header("Api-Key"));
+        // the status is written in place of the placeholder, after the prefix
+        assertEquals("Bearer NO_NETWORK", response.request().header("Api-Key"));
         assertMiniSdkToken(response.request().header("Approov-Token"));
         verify(chain).proceed(any());
     }
 
     @Test
-    public void policyMutatorSkipsMaskedNoApproovServiceHeaderSubstitution() throws Exception {
+    public void policyMutatorLeavesPlaceholdersOnMaskedNoApproovService() throws Exception {
         Request request = new Request.Builder()
             .url(API)
             .header("Api-Key", "header-secret")
@@ -516,21 +565,37 @@ public class ApproovInterceptorTest {
         service.setUseApproovStatusIfNoToken(true);
         service.addSubstitutionHeader("Api-Key", "");
         ApproovService.setServiceMutator(new PolicyMutator(PolicyMutator.BIT_NO_APPROOV_SERVICE, false));
-        // the mini-SDK holds one directive at a time, so the token fetch queues the secure string's
-        sdk.when(() -> Approov.fetchApproovTokenAndWait(API)).thenAnswer(invocation -> {
-            Object result = invocation.callRealMethod();
-            nextAttestation("fetchSecureString", "\"status\": \"NO_APPROOV_SERVICE\"");
-            return result;
-        });
         sdk.clearInvocations();
         nextAttestation("fetchApproovToken", "\"status\": \"NO_APPROOV_SERVICE\"");
 
         Response response = interceptor.intercept(chain);
 
+        // secure strings are only substituted on SUCCESS or UNPROTECTED_URL, so none is fetched
         assertEquals("header-secret", response.request().header("Api-Key"));
         assertEquals("Bearer NO_APPROOV_SERVICE", response.request().header("Approov-Token"));
-        sdk.verify(() -> Approov.fetchSecureStringAndWait("header-secret", null));
+        sdk.verify(() -> Approov.fetchSecureStringAndWait(any(), any()), never());
         verify(chain).proceed(any());
+    }
+
+    @Test
+    public void cleartextRequestLeavesPlaceholdersUnderAlwaysProceed() throws Exception {
+        String url = "http://api.example.com/data?secret=query-secret";
+        Request request = new Request.Builder()
+            .url(url)
+            .header("Api-Key", "Bearer header-secret")
+            .build();
+        when(chain.request()).thenReturn(request);
+        service.addSubstitutionHeader("Api-Key", "Bearer ");
+        service.addSubstitutionQueryParam("secret");
+        ApproovService.setServiceMutator(ApproovServiceMutator.ALWAYS_PROCEED);
+        sdk.clearInvocations();
+
+        Response response = interceptor.intercept(chain);
+
+        // the mini-SDK answers BAD_URL for a cleartext URL
+        assertEquals("Bearer header-secret", response.request().header("Api-Key"));
+        assertEquals(url, response.request().url().toString());
+        sdk.verify(() -> Approov.fetchSecureStringAndWait(any(), any()), never());
     }
 
     @Test
@@ -556,14 +621,15 @@ public class ApproovInterceptorTest {
     }
 
     @Test
-    public void queryParameterRejectionStopsTheRequest() throws Exception {
+    public void queryParameterRejectionSendsTheStatusAndProceeds() throws Exception {
         when(chain.request()).thenReturn(request("https://api.example.com/data?secret=query-secret"));
         service.addSubstitutionQueryParam("secret");
         nextAttestation("fetchSecureString", "\"status\": \"REJECTED\"");
 
-        IOException error = assertThrows(IOException.class, () -> interceptor.intercept(chain));
+        Response response = interceptor.intercept(chain);
 
-        assertTrue(error.getCause() instanceof ApproovRejectionException);
-        verify(chain, never()).proceed(any());
+        // the default decision never aborts; the status is written in place of the placeholder
+        assertEquals("https://api.example.com/data?secret=REJECTED", response.request().url().toString());
+        assertMiniSdkToken(response.request().header("Approov-Token"));
     }
 }

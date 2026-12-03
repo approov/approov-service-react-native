@@ -150,7 +150,7 @@ public class ApproovNetworkingCallbacksTest {
             assertFalse(service.getPinningInterceptor().getCertificatePinner().getPins().isEmpty());
             return null;
         }).when(initialized).resolve(null);
-        service.initialize(MiniSdkHarness.CONFIG, "reinit-publish", initialized);
+        service.initialize(MiniSdkHarness.CONFIG, null, initialized);
         verify(initialized).resolve(null);
         for (int i = 0; i < 3; i++) {
             OkHttpClient client = OkHttpClientProvider.createClient();
@@ -189,7 +189,7 @@ public class ApproovNetworkingCallbacksTest {
         OkHttpClient customer = customerClient();
         OkHttpClientProvider.setOkHttpClientFactory(() -> customer);
         ApproovService old = new ApproovService(context);
-        old.initialize(MiniSdkHarness.CONFIG, "reinit-retire", mock(Promise.class));
+        old.initialize(MiniSdkHarness.CONFIG, null, mock(Promise.class));
         attachClient(OkHttpClientProvider.createClient());
         OkHttpClientFactory recovery = recover(old, true);
         assertFalse(old.getPinningInterceptor().getCertificatePinner().getPins().isEmpty());
@@ -448,7 +448,7 @@ public class ApproovNetworkingCallbacksTest {
     @Test
     public void diagnosticsRequirePinsOnTheNetworkChainWithoutFetchingPins() throws Exception {
         ApproovService service = new ApproovService(context);
-        service.initialize(MiniSdkHarness.CONFIG, "reinit-diagnostics", mock(Promise.class));
+        service.initialize(MiniSdkHarness.CONFIG, null, mock(Promise.class));
         NetworkingModule.setCustomClientBuilder(null);
         attachClient(new OkHttpClient.Builder()
                 .certificatePinner(service.getPinningInterceptor().getCertificatePinner())

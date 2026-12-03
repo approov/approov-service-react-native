@@ -9,6 +9,11 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # service-layer contract tests.
 bash "$REPO_ROOT/tests/ios/run_mini_sdk_native_tests.sh"
 
+# The same mini-sdk, linked with the real Swift bridge instead of the bridge stub.
+# This run checks the Objective-C service with the real PolicyMutator, standard
+# decisions and default message signer.
+bash "$REPO_ROOT/tests/ios/run_mini_sdk_real_bridge_tests.sh"
+
 bash "$REPO_ROOT/tests/ios/run_message_signing_tests.sh"
 
 # Swift PolicyMutator suite: exercises the per-status proceed/forward/block

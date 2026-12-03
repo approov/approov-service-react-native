@@ -76,13 +76,11 @@ const ApproovService = {
   isApproovEnabled: resolved(true),
   isInterceptorActive: resolved(true),
   precheck: resolved(undefined),
-  prefetch: fn(() => {}),
 
   // requests: fetchWithApproov behaves as fetch, so the app's fetch mocks apply
   fetchWithApproov: fn((input, init) => fetch(input, init)),
 
   // configuration
-  setProceedOnNetworkFail: fn(() => {}),
   setUseApproovStatusIfNoToken: fn(() => {}),
   setSessionMetadataCollectionEnabled: fn(() => {}),
   getSessionMetadataCollectionEnabled: resolved(true),
@@ -110,10 +108,12 @@ const ApproovService = {
   setDataHashInToken: resolved(undefined),
   setDevKey: resolved(undefined),
   fetchToken: resolved('mock-approov-token'),
+  getAccountMessageSignature: resolved('mock-message-signature'),
   getMessageSignature: resolved('mock-message-signature'),
   fetchSecureString: fn((key, newDef) => Promise.resolve(newDef == null ? null : newDef)),
   fetchCustomJWT: resolved('mock-custom-jwt'),
   getLastARC: resolved(''),
+  getServerAdjustedCurrentTimeMS: fn(() => Promise.resolve(Date.now())),
   setInstallAttrsInToken: resolved(undefined),
 
   // diagnostics

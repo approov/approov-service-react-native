@@ -25,19 +25,23 @@ import io.approov.internal.reactnative.bouncycastle.asn1.ASN1Sequence;
 
 import java.io.IOException;
 import java.math.BigInteger;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.criticalblue.approovsdk.Approov;
 
 import io.approov.internal.reactnative.util.http.sfv.ByteSequenceItem;
 import io.approov.internal.reactnative.util.http.sfv.Dictionary;
+import io.approov.internal.reactnative.util.http.sfv.ListElement;
 import io.approov.internal.reactnative.util.sig.ComponentProvider;
 import io.approov.internal.reactnative.util.sig.SignatureBaseBuilder;
 import io.approov.internal.reactnative.util.sig.SignatureParameters;
@@ -51,7 +55,10 @@ import okio.ByteString;
  * Provides a base implementation of message signing for Approov when using
  * OkHttp requests. This class provides mechanisms to configure and apply
  * message signatures to HTTP requests based on specified parameters and
- * algorithms.
+ * algorithms. The default factory produces the install signature, and
+ * setUseInstallAndAccountMessageSigning adds the account signature as a second
+ * member of the same Signature and Signature-Input headers. Use combined() to
+ * get a signer with both signatures.
  */
 public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     // logging tag
@@ -89,16 +96,143 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      */
     protected final Map<String, SignatureParametersFactory> hostFactories;
 
+    // the Signature dictionary member name for the install message signature
+    private static final String SIG_ID_INSTALL = "install";
+
+    // the Signature dictionary member name for the account message signature
+    private static final String SIG_ID_ACCOUNT = "account";
+
+    // true once a missing install signature, a missing account signature, and a request sent unsigned have
+    // been logged at a visible level, after which they are logged at debug level
+    private static final AtomicBoolean installMissingLogged = new AtomicBoolean();
+    private static final AtomicBoolean accountMissingLogged = new AtomicBoolean();
+    private static final AtomicBoolean unsignedLogged = new AtomicBoolean();
+
+    // clears the once per process flags of the missing signature logs
+    static void resetMissingSignatureLogsForTesting() {
+        installMissingLogged.set(false);
+        accountMissingLogged.set(false);
+        unsignedLogged.set(false);
+    }
+
+    // the mutator whose decisions the signer makes, or null for the ApproovServiceMutator.DEFAULT decisions
+    private final ApproovServiceMutator decisions;
+
     /**
-     * Constructs an instance of {@code ApproovDefaultMessageSigning}.
+     * Constructs an instance of {@code ApproovDefaultMessageSigning}, which makes the
+     * ApproovServiceMutator.DEFAULT decisions.
      */
     public ApproovDefaultMessageSigning() {
         hostFactories = new HashMap<>();
+        decisions = null;
+    }
+
+    /**
+     * Constructs a message signing service mutator with no factory that makes the decisions of another
+     * mutator, such as ApproovServiceMutator.ALWAYS_PROCEED or your own. Every decision hook calls the hook
+     * of that mutator. The processed request hook calls the processed request hook of that mutator first
+     * and then signs the result. Nothing is signed until a default factory or a host factory is set.
+     *
+     * @param decisions is the mutator whose decisions are to be made
+     * @throws IllegalArgumentException if decisions is null
+     */
+    ApproovDefaultMessageSigning(ApproovServiceMutator decisions) {
+        if (decisions == null)
+            throw new IllegalArgumentException("decisions must not be null");
+        hostFactories = new HashMap<>();
+        this.decisions = decisions;
+    }
+
+    /**
+     * Gets a new message signing service mutator that adds both the install and the account signature to
+     * every request carrying the Approov token header, and makes the decisions of the given mutator, such
+     * as ApproovServiceMutator.CLOSE_FAILURE, ApproovServiceMutator.ALWAYS_PROCEED or your own. A signature
+     * that cannot be produced is left out and the request goes ahead with the other one, or unsigned.
+     * Install it with ApproovService.setServiceMutator.
+     *
+     * @param decisions is the mutator whose decisions are to be made
+     * @return a new signer with the default factory set to sign with both signatures
+     * @throws IllegalArgumentException if decisions is null
+     */
+    public static ApproovDefaultMessageSigning combined(ApproovServiceMutator decisions) {
+        return new ApproovDefaultMessageSigning(decisions).setDefaultFactory(
+                generateDefaultSignatureParametersFactory().setUseInstallAndAccountMessageSigning());
+    }
+
+    /**
+     * Gets a new message signing service mutator that adds both the install and the account signature and
+     * makes the ApproovServiceMutator.DEFAULT decisions.
+     *
+     * @return a new signer with the default factory set to sign with both signatures
+     */
+    public static ApproovDefaultMessageSigning combined() {
+        return combined(ApproovServiceMutator.DEFAULT);
     }
 
     @Override
     public String toString() {
-        return "ApproovDefaultMessageSigning";
+        if (decisions == null)
+            return "ApproovDefaultMessageSigning";
+        return "ApproovDefaultMessageSigning(" + decisions + ")";
+    }
+
+    /**
+     * Gets the mutator whose decisions the signer makes.
+     *
+     * @return the mutator given to the constructor, or ApproovServiceMutator.DEFAULT
+     */
+    private ApproovServiceMutator decisions() {
+        return (decisions != null) ? decisions : ApproovServiceMutator.DEFAULT;
+    }
+
+    @Override
+    public void handlePrecheckResult(Approov.TokenFetchResult approovResults) throws ApproovException {
+        decisions().handlePrecheckResult(approovResults);
+    }
+
+    @Override
+    public void handleFetchTokenResult(Approov.TokenFetchResult approovResults) throws ApproovException {
+        decisions().handleFetchTokenResult(approovResults);
+    }
+
+    @Override
+    public void handleFetchSecureStringResult(Approov.TokenFetchResult approovResults, String operation, String key)
+            throws ApproovException {
+        decisions().handleFetchSecureStringResult(approovResults, operation, key);
+    }
+
+    @Override
+    public void handleFetchCustomJWTResult(Approov.TokenFetchResult approovResults) throws ApproovException {
+        decisions().handleFetchCustomJWTResult(approovResults);
+    }
+
+    @Override
+    public boolean handleInterceptorShouldProcessRequest(ApproovService service, Request request)
+            throws ApproovException {
+        return decisions().handleInterceptorShouldProcessRequest(service, request);
+    }
+
+    @Override
+    public boolean handleInterceptorFetchTokenResult(ApproovService service, Approov.TokenFetchResult approovResults,
+            String url) throws ApproovException {
+        return decisions().handleInterceptorFetchTokenResult(service, approovResults, url);
+    }
+
+    @Override
+    public boolean handleInterceptorHeaderSubstitutionResult(ApproovService service,
+            Approov.TokenFetchResult approovResults, String header) throws ApproovException {
+        return decisions().handleInterceptorHeaderSubstitutionResult(service, approovResults, header);
+    }
+
+    @Override
+    public boolean handleInterceptorQueryParamSubstitutionResult(ApproovService service,
+            Approov.TokenFetchResult approovResults, String queryKey) throws ApproovException {
+        return decisions().handleInterceptorQueryParamSubstitutionResult(service, approovResults, queryKey);
+    }
+
+    @Override
+    public boolean handlePinningShouldProcessRequest(Request request) {
+        return decisions().handlePinningShouldProcessRequest(request);
     }
 
     /**
@@ -135,14 +269,23 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      */
     protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider provider,
             ApproovRequestMutations changes) {
-        SignatureParametersFactory factory = hostFactories.get(provider.getAuthority());
+        SignatureParametersFactory factory = factoryFor(provider);
         if (factory == null) {
-            factory = defaultFactory;
-            if (factory == null) {
-                return null;
-            }
+            return null;
         }
         return factory.buildSignatureParameters(provider, changes);
+    }
+
+    /**
+     * Selects the factory for a request, which is the factory of its host if there is one or otherwise
+     * the default factory.
+     *
+     * @param provider is the component provider for the request
+     * @return the factory, or null if none applies
+     */
+    private SignatureParametersFactory factoryFor(OkHttpComponentProvider provider) {
+        SignatureParametersFactory factory = hostFactories.get(provider.getHost());
+        return (factory != null) ? factory : defaultFactory;
     }
 
     /**
@@ -213,17 +356,36 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     }
 
     /**
+     * Gets the request to send unsigned after signing started: the request with its own headers, so
+     * without a Content-Digest the signer added, but with the copy of the body a digest read, as the
+     * original body may be readable only once.
+     *
+     * @param request is the request given to the signer
+     * @param provider is the component provider, which holds any body copy
+     * @return the request to send unsigned
+     */
+    private static Request unsignedRequest(Request request, OkHttpComponentProvider provider) {
+        RequestBody body = provider.getRequest().body();
+        if (body == request.body())
+            return request;
+        return request.newBuilder().method(request.method(), body).build();
+    }
+
+    /**
      * Logs a message-signing failure that should not abort the request.
      *
      * <p>Fail-open/fail-closed rule for message signing: a failure to obtain or
-     * encode a signature proceeds with the request unsigned via this helper —
+     * encode any signature proceeds with the request unsigned via this helper:
      * signature unavailability, base64 and ASN.1/DER decode failures, and header
      * serialization failures all take this path, because they mean the signature
-     * could not be produced, not that the request is untrustworthy. Exactly two
+     * could not be produced, not that the request is untrustworthy. When only one
+     * of several signatures is missing, the request is signed with the others. Exactly two
      * cases fail closed and abort the request by throwing: an unsupported
      * signature algorithm, and a required body digest that cannot be created.
      * Both indicate the caller asked for a guarantee that cannot be honoured, so
      * sending the request unsigned would silently weaken it.
+     *
+     * <p>The first request sent unsigned is logged as an error, and later ones at debug level.
      *
      * @param request The original request to forward unsigned.
      * @param reason  The reason signing was skipped.
@@ -231,12 +393,86 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
      * @return The original request.
      */
     private Request proceedUnsigned(Request request, String reason, Throwable cause) {
-        if (cause == null) {
-            ApproovService.log(ApproovService.LOG_ERROR, TAG, reason);
-        } else {
-            ApproovService.log(ApproovService.LOG_ERROR, TAG, reason, cause);
-        }
+        // only the first request sent unsigned is logged as an error, so that the log is not flooded
+        int level = unsignedLogged.compareAndSet(false, true) ? ApproovService.LOG_ERROR : ApproovService.LOG_DEBUG;
+        ApproovService.log(level, TAG, reason, cause);
         return request;
+    }
+
+    /**
+     * Produces the install message signature over the given message as the raw 64 byte r||s value that
+     * ecdsa-p256-sha256 requires.
+     *
+     * @param message is the signature base
+     * @param missing receives the signature identifier, with any failure cause, if the signature is not
+     *                available
+     * @return the signature bytes, or null if not available
+     */
+    private byte[] installSignature(String message, Map<String, Throwable> missing) {
+        String base64;
+        try {
+            base64 = getInstallMessageSignature(message);
+        } catch (ApproovException e) {
+            missing.put(SIG_ID_INSTALL, e);
+            return null;
+        }
+        if ((base64 == null) || base64.isEmpty()) {
+            missing.put(SIG_ID_INSTALL, null);
+            return null;
+        }
+        byte[] signature;
+        try {
+            signature = decodeBase64(base64);
+        } catch (RuntimeException e) {
+            missing.put(SIG_ID_INSTALL, e);
+            return null;
+        }
+        // decode the signature from ASN.1 DER format and combine r and s into a single byte array
+        try (ASN1InputStream asn1InputStream = new ASN1InputStream(signature)) {
+            ASN1Sequence sequence = (ASN1Sequence) asn1InputStream.readObject();
+            byte[] rBytes = to32ByteArray((ASN1Integer) sequence.getObjectAt(0));
+            byte[] sBytes = to32ByteArray((ASN1Integer) sequence.getObjectAt(1));
+            byte[] raw = new byte[rBytes.length + sBytes.length];
+            System.arraycopy(rBytes, 0, raw, 0, rBytes.length);
+            System.arraycopy(sBytes, 0, raw, rBytes.length, sBytes.length);
+            return raw;
+        } catch (Exception e) {
+            missing.put(SIG_ID_INSTALL, e);
+            return null;
+        }
+    }
+
+    /**
+     * Produces the account message signature over the given message, which may not be available as the
+     * account key is only delivered on a successful attestation.
+     *
+     * @param message is the signature base
+     * @param missing receives the signature identifier, with any failure cause, if the signature is not
+     *                available
+     * @return the signature bytes, or null if not available
+     */
+    private byte[] accountSignature(String message, Map<String, Throwable> missing) {
+        String base64;
+        try {
+            base64 = getAccountMessageSignature(message);
+        } catch (ApproovException e) {
+            missing.put(SIG_ID_ACCOUNT, e);
+            return null;
+        }
+        if ((base64 == null) || base64.isEmpty()) {
+            missing.put(SIG_ID_ACCOUNT, null);
+            return null;
+        }
+        byte[] signature;
+        try {
+            signature = decodeBase64(base64);
+        } catch (RuntimeException e) {
+            missing.put(SIG_ID_ACCOUNT, e);
+            return null;
+        }
+        if (signature == null)
+            missing.put(SIG_ID_ACCOUNT, null);
+        return signature;
     }
 
     /**
@@ -256,7 +492,12 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
     public Request handleInterceptorProcessedRequest(ApproovService service, Request request,
             ApproovRequestMutations changes)
             throws ApproovException {
-        return processedRequest(request, changes);
+        // the decisions make their changes before signing, so that the signature covers them
+        Request processed = decisions().handleInterceptorProcessedRequest(service, request, changes);
+        if (processed == null) {
+            return null;
+        }
+        return processedRequest(processed, changes);
     }
 
     /**
@@ -275,100 +516,89 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             return request;
         }
         // generate and add a message signature
+        // a body digest replaces the body with the bytes it read, which an unsigned request must
+        // also send (see unsignedRequest)
         OkHttpComponentProvider provider = new OkHttpComponentProvider(request);
-        SignatureParameters params = buildSignatureParameters(provider, changes);
+        SignatureParameters params;
+        try {
+            params = buildSignatureParameters(provider, changes);
+        } catch (IllegalStateException e) {
+            // a required body digest that cannot be created is the app's configuration error, so
+            // it fails the request
+            throw e;
+        } catch (RuntimeException e) {
+            // any other failure, such as in a custom factory, sends the request unsigned
+            return proceedUnsigned(unsignedRequest(request, provider),
+                    "Message signing: the signature parameters were not created. The request is sent unsigned.", e);
+        }
         if (params == null) {
             // No sig to be added to the request; return the original request.
             return request;
         }
 
-        // Apply the params to get the message
-        SignatureBaseBuilder baseBuilder = new SignatureBaseBuilder(params, provider);
-        String message;
-        try {
-            message = baseBuilder.createSignatureBase();
-        } catch (RuntimeException e) {
-            return proceedUnsigned(request, "Failed to create signature base - skipping message signing", e);
+        // determine the algorithms to sign with, which is the algorithm the parameters set or otherwise the
+        // algorithms configured on the factory for the request
+        List<String> algs;
+        if (params.getAlg() != null) {
+            algs = Collections.singletonList(params.getAlg());
+        } else {
+            SignatureParametersFactory factory = factoryFor(provider);
+            algs = (factory != null) ? factory.getAlgs() : Collections.singletonList(ALG_ES256);
         }
-        // WARNING never log the message as it contains an Approov token which provides
-        // access to your API.
+        for (String alg : algs) {
+            if (!ALG_ES256.equals(alg) && !ALG_HS256.equals(alg))
+                throw new IllegalStateException("Unsupported algorithm identifier: " + alg);
+        }
 
-        // Generate the signature
-        String sigId;
-        byte[] signature;
-        switch (params.getAlg()) {
-            case ALG_ES256: {
-                sigId = "install";
-                String base64;
-                try {
-                    base64 = getInstallMessageSignature(message);
-                } catch (ApproovException e) {
-                    return proceedUnsigned(request,
-                            "Failed to get InstallMessageSignature - skipping message signing", e);
-                }
-                if (base64 == null || base64.isEmpty()) {
-                    return proceedUnsigned(request,
-                            "InstallMessageSignature is unavailable - skipping message signing", null);
-                }
-                try {
-                    signature = decodeBase64(base64);
-                } catch (RuntimeException e) {
-                    return proceedUnsigned(request,
-                            "Failed to decode InstallMessageSignature base64 - skipping message signing", e);
-                }
-                // decode the signature from ASN.1 DER format
-                try (ASN1InputStream asn1InputStream = new ASN1InputStream(signature)) {
-                    ASN1Sequence sequence = (ASN1Sequence) asn1InputStream.readObject();
-                    if (sequence instanceof ASN1Sequence) {
-                        // Combine r and s into a single byte array
-                        byte[] rBytes = to32ByteArray((ASN1Integer) sequence.getObjectAt(0));
-                        byte[] sBytes = to32ByteArray((ASN1Integer) sequence.getObjectAt(1));
-                        signature = new byte[rBytes.length + sBytes.length];
-                        System.arraycopy(rBytes, 0, signature, 0, rBytes.length);
-                        System.arraycopy(sBytes, 0, signature, rBytes.length, sBytes.length);
-                    } else {
-                        throw new IllegalStateException("Not an ASN1Sequence");
-                    }
-                } catch (Exception e) {
-                    return proceedUnsigned(request,
-                            "Failed to decode ASN.1 DER ES256 signature - skipping message signing", e);
-                }
-                break;
+        // generate a signature per algorithm over the same covered components, each with its own signature
+        // base since the base includes the algorithm
+        Map<String, ListElement<?>> signatures = new LinkedHashMap<>();
+        Map<String, ListElement<?>> signatureInputs = new LinkedHashMap<>();
+        Map<String, String> messages = new LinkedHashMap<>();
+        // the signatures that could not be produced, with any failure cause
+        Map<String, Throwable> missing = new LinkedHashMap<>();
+        for (String alg : algs) {
+            SignatureParameters algParams = new SignatureParameters(params).setAlg(alg);
+            String message;
+            try {
+                message = new SignatureBaseBuilder(algParams, provider).createSignatureBase();
+            } catch (RuntimeException e) {
+                return proceedUnsigned(unsignedRequest(request, provider),
+                        "Message signing: the signature base was not created. The request is sent unsigned.", e);
             }
-            case ALG_HS256: {
-                sigId = "account";
-                String base64;
-                try {
-                    base64 = getAccountMessageSignature(message);
-                } catch (ApproovException e) {
-                    return proceedUnsigned(request,
-                            "Failed to get AccountMessageSignature - skipping message signing", e);
-                }
-                if (base64 == null || base64.isEmpty()) {
-                    return proceedUnsigned(request,
-                            "AccountMessageSignature is unavailable - skipping message signing", null);
-                }
-                try {
-                    signature = decodeBase64(base64);
-                } catch (RuntimeException e) {
-                    return proceedUnsigned(request,
-                            "Failed to decode AccountMessageSignature base64 - skipping message signing", e);
-                }
-                break;
+            // WARNING never log the message as it contains an Approov token which provides
+            // access to your API.
+            String sigId = ALG_ES256.equals(alg) ? SIG_ID_INSTALL : SIG_ID_ACCOUNT;
+            byte[] signature = ALG_ES256.equals(alg) ? installSignature(message, missing)
+                    : accountSignature(message, missing);
+            if (signature == null) {
+                // this signature could not be produced so we proceed with any other
+                continue;
             }
-            default:
-                throw new IllegalStateException("Unsupported algorithm identifier: " + params.getAlg());
+            signatures.put(sigId, ByteSequenceItem.valueOf(signature));
+            signatureInputs.put(sigId, algParams.toComponentValue());
+            messages.put(sigId, message);
+        }
+        if (signatures.isEmpty()) {
+            Throwable cause = missing.isEmpty() ? null : missing.values().iterator().next();
+            return proceedUnsigned(unsignedRequest(request, provider),
+                    "Message signing: no signature is available. The request is sent unsigned.", cause);
+        }
+        for (Map.Entry<String, Throwable> entry : missing.entrySet()) {
+            AtomicBoolean logged = SIG_ID_INSTALL.equals(entry.getKey()) ? installMissingLogged : accountMissingLogged;
+            int level = logged.compareAndSet(false, true) ? ApproovService.LOG_WARN : ApproovService.LOG_DEBUG;
+            ApproovService.log(level, TAG, "Message signing: the " + entry.getKey()
+                    + " signature is not available. The request is signed without it.", entry.getValue());
         }
 
         String sigHeader;
         String sigInputHeader;
         try {
-            sigHeader = Dictionary.valueOf(Map.of(
-                    sigId, ByteSequenceItem.valueOf(signature))).serialize();
-            sigInputHeader = Dictionary.valueOf(Map.of(
-                    sigId, params.toComponentValue())).serialize();
+            sigHeader = Dictionary.valueOf(signatures).serialize();
+            sigInputHeader = Dictionary.valueOf(signatureInputs).serialize();
         } catch (RuntimeException e) {
-            return proceedUnsigned(request, "Failed to serialize signature headers - skipping message signing", e);
+            return proceedUnsigned(unsignedRequest(request, provider),
+                    "Message signing: the signature headers were not created. The request is sent unsigned.", e);
         }
 
         // Debugging - log the message and signature-related headers
@@ -386,11 +616,16 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
                 .header("Signature-Input", sigInputHeader);
         if (params.isDebugMode()) {
             try {
+                // a single signature keeps the sha-256 member, while each of several has its own member
                 MessageDigest digestBuilder = MessageDigest.getInstance("SHA-256");
-                digestBuilder.reset();
-                byte[] digest = digestBuilder.digest(message.getBytes(StandardCharsets.UTF_8));
-                String digestHeader = Dictionary.valueOf(Map.of(
-                        DIGEST_SHA256, ByteSequenceItem.valueOf(digest))).serialize();
+                Map<String, ListElement<?>> digests = new LinkedHashMap<>();
+                for (Map.Entry<String, String> entry : messages.entrySet()) {
+                    digestBuilder.reset();
+                    byte[] digest = digestBuilder.digest(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                    String key = (messages.size() == 1) ? DIGEST_SHA256 : entry.getKey();
+                    digests.put(key, ByteSequenceItem.valueOf(digest));
+                }
+                String digestHeader = Dictionary.valueOf(digests).serialize();
                 signedBuilder.header("Signature-Base-Digest", digestHeader);
             } catch (RuntimeException | NoSuchAlgorithmException e) {
                 ApproovService.log(ApproovService.LOG_ERROR, TAG, "Failed to add debug signature base digest", e);
@@ -468,6 +703,9 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         // True to switch to account message signing, false to use install message
         // signing.
         protected boolean useAccountMessageSigning;
+        // True to produce both the install and the account message signatures, in which case
+        // useAccountMessageSigning is ignored.
+        protected boolean useInstallAndAccountMessageSigning;
         // True to add the "created" timestamp field to the signature parameters.
         protected boolean addCreated;
         // Expiration lifetime in seconds; if >0 the "expires" field is added to the
@@ -479,7 +717,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         protected boolean addApproovTraceIDHeader;
         // Lists the headers to add to the message signature if they are present in the
         // request. (Non-optional headers should be added to the base parameters).
-        protected List<String> optionalHeaders;
+        protected List<String> optionalHeaders = new ArrayList<>();
 
         /**
          * Sets the base parameters for the factory. The base parameters are copied for
@@ -523,6 +761,7 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
          */
         public SignatureParametersFactory setUseInstallMessageSigning() {
             this.useAccountMessageSigning = false;
+            this.useInstallAndAccountMessageSigning = false;
             return this;
         }
 
@@ -533,14 +772,42 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
          */
         public SignatureParametersFactory setUseAccountMessageSigning() {
             this.useAccountMessageSigning = true;
+            this.useInstallAndAccountMessageSigning = false;
             return this;
         }
 
         /**
+         * Configures the factory to produce both the install and the account message
+         * signatures, as the members "install" and "account" of the same Signature and
+         * Signature-Input headers over the same covered components. A signature that
+         * cannot be produced is left out and the request is sent with the other one.
+         *
+         * @return The current instance for method chaining.
+         */
+        public SignatureParametersFactory setUseInstallAndAccountMessageSigning() {
+            this.useAccountMessageSigning = false;
+            this.useInstallAndAccountMessageSigning = true;
+            return this;
+        }
+
+        /**
+         * Gets the signature algorithms configured on this factory, in the order the
+         * signatures are added.
+         *
+         * @return the algorithm identifiers
+         */
+        public List<String> getAlgs() {
+            if (useInstallAndAccountMessageSigning) {
+                return Arrays.asList(ALG_ES256, ALG_HS256);
+            }
+            return Collections.singletonList(useAccountMessageSigning ? ALG_HS256 : ALG_ES256);
+        }
+
+        /**
          * Sets whether the "created" field should be added to the signature parameters.
-         * The created field holds the device's timestamp indicating when the request
-         * was
-         * created.
+         * The created field holds the time the request was signed, which is the
+         * server adjusted time from the Approov SDK when it is available and
+         * otherwise the device clock.
          *
          * @param addCreated Whether to add the "created" field.
          * @return The current instance for method chaining.
@@ -620,10 +887,10 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
          */
         protected boolean generateBodyDigest(OkHttpComponentProvider provider, SignatureParameters requestParameters) {
             RequestBody body = provider.request.body();
-            // ignore null bodies, one shot bodies, or bodies of unknown length as these
+            // ignore null bodies, one shot or duplex bodies, or bodies of unknown length as these
             // will
             // likely require more specific knowledge
-            if (body == null || body.isOneShot()) {
+            if (body == null || body.isOneShot() || body.isDuplex()) {
                 return false;
             } else {
                 try {
@@ -660,9 +927,14 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             Dictionary digestHeader = Dictionary.valueOf(Map.of(
                     bodyDigestAlgorithm, ByteSequenceItem.valueOf(digest.toByteArray())));
 
-            // add the digest to the request
+            // add the digest to the request, which from now on carries the bytes that were hashed: a
+            // body may be readable only once without saying so (React Native wraps a one-shot file
+            // upload in a ProgressRequestBody that does not report isOneShot), and it must not
+            // change between the digest and the send
             Request request = provider.getRequest();
+            RequestBody hashed = RequestBody.create(buffer.readByteString(), body.contentType());
             request = request.newBuilder()
+                    .method(request.method(), hashed)
                     .header("Content-Digest", digestHeader.serialize())
                     .build();
             provider.setRequest(request);
@@ -682,13 +954,13 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         protected SignatureParameters buildSignatureParameters(OkHttpComponentProvider provider,
                 ApproovRequestMutations changes) {
             SignatureParameters requestParameters = new SignatureParameters(baseParameters);
-            if (useAccountMessageSigning) {
-                requestParameters.setAlg(ALG_HS256);
-            } else {
-                requestParameters.setAlg(ALG_ES256);
+            // with both signatures the algorithm is left unset, so that the signer makes one signature
+            // per algorithm over these same parameters
+            if (!useInstallAndAccountMessageSigning) {
+                requestParameters.setAlg(useAccountMessageSigning ? ALG_HS256 : ALG_ES256);
             }
             if (addCreated || expiresLifetime > 0) {
-                long currentTime = System.currentTimeMillis() / 1000;
+                long currentTime = ApproovService.signatureTimeMillis() / 1000;
                 if (addCreated) {
                     requestParameters.setCreated(currentTime);
                 }
@@ -725,8 +997,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         private HttpUrl okURL;
 
-        private URI jURI;
-
         /**
          * Constructs an instance of {@code OkHttpComponentProvider}.
          *
@@ -735,7 +1005,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         OkHttpComponentProvider(Request request) {
             this.request = request;
             this.okURL = request.url();
-            this.jURI = okURL.uri();
         }
 
         public Request getRequest() {
@@ -745,7 +1014,6 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
         public void setRequest(Request request) {
             this.request = request;
             this.okURL = request.url();
-            this.jURI = okURL.uri();
         }
 
         @Override
@@ -753,9 +1021,20 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
             return request.method();
         }
 
+        // the host of the request, without a port, which selects a host factory
+        String getHost() {
+            return okURL.host();
+        }
+
         @Override
         public String getAuthority() {
-            return okURL.host();
+            // the host, which OkHttp keeps in lowercase, and any port that is not the default of the
+            // scheme (RFC 9421 section 2.2.3)
+            String host = okURL.host();
+            String authority = (host.indexOf(':') >= 0) ? "[" + host + "]" : host;
+            if (okURL.port() != HttpUrl.defaultPort(okURL.scheme()))
+                authority += ":" + okURL.port();
+            return authority;
         }
 
         @Override
@@ -765,30 +1044,25 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         @Override
         public String getTargetUri() {
-            String rawPath = jURI.getRawPath();
-            if (rawPath != null && !rawPath.isEmpty()) {
-                return jURI.toString();
+            // the URL as OkHttp sends it, which never has a default port, without the user info and the
+            // fragment, which are never sent; it is not parsed again, as java.net.URI re-encodes
+            // characters OkHttp sends as they are
+            String url = okURL.toString();
+            if (!okURL.encodedUsername().isEmpty() || !okURL.encodedPassword().isEmpty()) {
+                // OkHttp encodes "@" in the user info, so the first "@" after the scheme ends it
+                int start = url.indexOf("://") + 3;
+                url = url.substring(0, start) + url.substring(url.indexOf('@', start) + 1);
             }
-            try {
-                return new URI(
-                        jURI.getScheme(),
-                        jURI.getRawAuthority(),
-                        "/",
-                        jURI.getRawQuery(),
-                        jURI.getRawFragment()).toString();
-            } catch (URISyntaxException e) {
-                return jURI.toString();
-            }
+            String fragment = okURL.encodedFragment();
+            if (fragment != null)
+                url = url.substring(0, url.length() - fragment.length() - 1);
+            return url;
         }
 
         @Override
         public String getRequestTarget() {
-            String path = getPath();
-            String reqt = path;
-            if (jURI.getRawQuery() != null) {
-                reqt += "?" + okURL.encodedQuery();
-            }
-            return reqt;
+            String query = okURL.encodedQuery();
+            return (query == null) ? getPath() : getPath() + "?" + query;
         }
 
         @Override
@@ -802,7 +1076,10 @@ public class ApproovDefaultMessageSigning implements ApproovServiceMutator {
 
         @Override
         public String getQuery() {
-            return okURL.encodedQuery();
+            // the query with its leading "?", which is the only value for a request without a query
+            // (RFC 9421 section 2.2.7)
+            String query = okURL.encodedQuery();
+            return (query == null) ? "?" : "?" + query;
         }
 
         @Override

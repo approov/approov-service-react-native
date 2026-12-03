@@ -31,7 +31,7 @@ STUB_ROOT="$REPO_ROOT/tests/ios/swift/TestSupport"
 
 # Keep in sync with the `approov-ios-sdk` dependency in
 # approov-service-react-native.podspec.
-SDK_VERSION="${APPROOV_SDK_VERSION:-3.5.3}"
+SDK_VERSION="${APPROOV_SDK_VERSION:-3.7.0}"
 SDK_URL="https://github.com/approov/approov-ios-sdk/releases/download/${SDK_VERSION}/Approov.xcframework.zip"
 
 mkdir -p "$BUILD_DIR"

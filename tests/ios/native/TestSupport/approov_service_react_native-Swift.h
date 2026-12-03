@@ -2,9 +2,32 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@interface ApproovMutatorSnapshot : NSObject
+@property (nonatomic, readonly) NSInteger identifier;
+@end
+
 @interface ApproovServiceMutatorBridge : NSObject
 
 + (instancetype)shared;
+- (ApproovMutatorSnapshot *)mutatorSnapshot;
+- (ApproovMutatorSnapshot *_Nullable)mutatorSnapshotWithIdentifier:(NSInteger)identifier;
+- (BOOL)processRequest:(NSMutableURLRequest *)request
+           tokenHeader:(NSString *_Nullable)tokenHeader
+         traceIDHeader:(NSString *_Nullable)traceIDHeader
+               mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+          errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorFetchTokenResult:(id)result
+                                      url:(NSString *)url
+                                  mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                             errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
+                                           header:(NSString *)header
+                                          mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                                     errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorQueryParamSubstitutionResult:(id)result
+                                             queryKey:(NSString *)queryKey
+                                              mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                                         errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (void)processRequest:(NSMutableURLRequest *)request
            tokenHeader:(NSString *_Nullable)tokenHeader
          traceIDHeader:(NSString *_Nullable)traceIDHeader;
@@ -15,6 +38,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)handleInterceptorFetchTokenResult:(id)result
                                       url:(NSString *)url
                              errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
+- (BOOL)handleInterceptorFetchTokenResultIgnoringStandardDecisions:(id)result
+                                                               url:(NSString *)url
+                                                           mutator:(ApproovMutatorSnapshot *_Nullable)mutator
+                                                      errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (BOOL)handleInterceptorHeaderSubstitutionResult:(id)result
                                            header:(NSString *)header
                                      errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
@@ -22,6 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
                                              queryKey:(NSString *)queryKey
                                          errorPointer:(NSError *_Nullable *_Nullable)errorPointer;
 - (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign useAccountSigning:(BOOL)useAccountSigning;
+- (void)setPolicyMutator:(int32_t)mask sign:(BOOL)sign signatureMode:(NSString *)signatureMode;
 - (void)resetToDefault;
 - (BOOL)handlePinningShouldProcessRequest:(NSURLRequest *)request;
 @property (nonatomic, readonly) BOOL isDefaultMutator;
@@ -52,5 +80,6 @@ FOUNDATION_EXPORT NSUInteger ApproovMutatorBridgeResetToDefaultCount(void);
 FOUNDATION_EXPORT NSUInteger ApproovMutatorBridgeSetPolicyMutatorCount(void);
 FOUNDATION_EXPORT int32_t ApproovMutatorBridgeLastPolicyMutatorMask(void);
 FOUNDATION_EXPORT BOOL ApproovMutatorBridgeLastPolicyMutatorSign(void);
+FOUNDATION_EXPORT NSString *_Nullable ApproovMutatorBridgeLastPolicyMutatorSignatureMode(void);
 
 NS_ASSUME_NONNULL_END

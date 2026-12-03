@@ -46,11 +46,13 @@ final class MiniSdkHarness {
 
     /**
      * Resets the mini-SDK and loads a scenario with one active case. The body is the case's JSON
-     * members without braces, for example {@code "protectedDomains": ["api.example.com"]}.
+     * members without braces, for example {@code "protectedDomains": ["api.example.com"]}. The SDK
+     * state is reset as for a new process, so the next initialize reads the scenario.
      */
     static void loadScenario(String body) {
         String name = "rn-" + UUID.randomUUID();
         AttesterProxyController.reset();
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.loadScenarioJson(
                 "{\"activeCase\":\"" + name + "\",\"cases\":{\"" + name + "\":{" + body + "}}}");
     }
@@ -67,7 +69,8 @@ final class MiniSdkHarness {
 
     /**
      * Creates a layer service and initializes it, and so the mini-SDK, with the current scenario.
-     * A reinit comment lets every test initialize again.
+     * The layer state is reset first. Load the scenario with loadScenario before this call, so that
+     * the SDK starts as in a new process.
      */
     static ApproovService initializedService(ReactApplicationContext context) throws Exception {
         resetServiceState();
@@ -90,7 +93,7 @@ final class MiniSdkHarness {
             done.countDown();
             return null;
         }).when(promise).reject(any(String.class), any(String.class), any(WritableMap.class));
-        service.initialize(config, "reinit-" + UUID.randomUUID(), promise);
+        service.initialize(config, null, promise);
         assertTrue("initialize did not complete", done.await(5, TimeUnit.SECONDS));
         if (rejection.get() != null)
             fail("initialize rejected: " + rejection.get());

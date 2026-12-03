@@ -23,7 +23,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Optional properties specifying behaviors such as prefetch, token headers and binding.
+/// Optional properties specifying behaviors such as token headers and binding.
 /// These are read from the Approov.plist file in the root project directory.
 @interface ApproovProps: NSObject
 

@@ -159,6 +159,8 @@ public class ApproovServiceMiniSdkTest {
         service = new ApproovService(reactContext);
         resetServiceState();
         AttesterProxyController.reset();
+        // each test starts with the SDK as in a new process
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.loadTokenSigningConfigFile("../core-service-layers-testing/mini-sdk/attester-proxy/token-signing-config.json");
     }
 
@@ -204,20 +206,6 @@ public class ApproovServiceMiniSdkTest {
         assertEquals("initialize IllegalArgument: Approov initial configuration is malformed", rejected.message);
         assertFalse(service.isInitialized());
         assertFalse(service.isApproovEnabled());
-    }
-
-    @Test
-    public void initializeAcceptsReinitializeComment() throws Exception {
-        awaitResolvedPromise(promise -> service.initialize(validInitialConfig, null, promise));
-
-        awaitResolvedPromise(promise -> service.initialize(
-            validInitialConfig,
-            "reinit:account-switch",
-            promise
-        ));
-
-        assertTrue(service.isInitialized());
-        assertTrue(service.isApproovEnabled());
     }
 
     @Test
@@ -320,7 +308,7 @@ public class ApproovServiceMiniSdkTest {
         assertTrue(service.isInitialized());
         assertTrue(service.isApproovEnabled());
 
-        // Reinitialize with empty config (should be ignored)
+        // Initialize again with empty config (should be ignored)
         awaitResolvedPromise(promise -> service.initialize("", null, promise));
         assertTrue(service.isInitialized());
         assertTrue(service.isApproovEnabled());
@@ -333,10 +321,6 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void uninitializedServiceCallsRejectProperly() throws Exception {
         // CHANGELOG 3.5.13: Ensure ApproovService calls to the native SDK are rejected if the service layer is not yet initialized.
-        PromiseResult precheckRejected = awaitPromise(service::precheck);
-        assertEquals("approov_error", precheckRejected.code);
-        assertTrue(precheckRejected.message.contains("not initialized"));
-
         PromiseResult fetchTokenRejected = awaitPromise(promise -> service.fetchToken("example.com", promise));
         assertEquals("approov_error", fetchTokenRejected.code);
         assertTrue(fetchTokenRejected.message.contains("not initialized"));
@@ -351,7 +335,9 @@ public class ApproovServiceMiniSdkTest {
     }
 
     @Test
-    public void precheckTreatsUnknownKeyAsSuccess() throws Exception {
+    public void precheckIsObsoleteAndResolvesWithoutAFetch() throws Exception {
+        // precheck does nothing, before and after initialization
+        awaitResolvedPromise(service::precheck);
         awaitResolvedPromise(promise -> service.initialize(validInitialConfig, null, promise));
         awaitResolvedPromise(service::precheck);
     }
@@ -367,11 +353,10 @@ public class ApproovServiceMiniSdkTest {
     public void getPinningDiagnosticsReportsInterceptorAndPinner() throws Exception {
         // Token protection alone does not configure TLS pins. Give this positive
         // diagnostic test an explicit pin instead of relying on pinner != DEFAULT.
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
                 + "\"pins\": {\"public-key-sha256\": {\"" + getTargetHost()
-                + "\": [\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"]}}",
-            "reinit-pinning-diag");
+                + "\": [\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"]}}");
         Interceptor extraInterceptor = chain -> chain.proceed(chain.request());
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(new ApproovInterceptor(service))
@@ -408,7 +393,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void pinningAcceptAnyAllowsProtectedRequestsWithoutExplicitPins() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-pinning-accept-any");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"acceptAny\": true}");
         service.rebuildPins();
@@ -421,7 +406,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void dynamicPinningUpdateRefreshesPinnerAndKeepsProtectedRequestsWorking() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-dynamic-pins");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         JSONObject firstReply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
         assertNotNull(getHeader(firstReply, "Approov-Token"));
@@ -438,14 +423,12 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovAddsTokenTraceBindingHashAndSubstitutions() throws Exception {
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
                 + "\"initialSecureStrings\": {"
                 + "\"header-key\": \"header-secret\","
                 + "\"query-key\": \"query-secret\""
-                + "}",
-            "reinit-substitutions"
-        );
+                + "}");
 
         service.setBindingHeader("Authorization");
         service.addSubstitutionHeader("Api-Key", "");
@@ -470,12 +453,11 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovLeavesHeaderPlaceholderWhenSecureStringResolvesEmpty() throws Exception {
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
                 + "\"fetchSecureString\": ["
                 + "{\"key\":\"header-key\",\"status\":\"SUCCESS\",\"secureString\":\"\"}"
-                + "]",
-            "reinit-empty-header-substitution");
+                + "]");
 
         service.addSubstitutionHeader("Api-Key", "Bearer ");
 
@@ -490,12 +472,11 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovLeavesQueryPlaceholderWhenSecureStringResolvesEmpty() throws Exception {
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
                 + "\"fetchSecureString\": ["
                 + "{\"key\":\"query-key\",\"status\":\"SUCCESS\",\"secureString\":\"\"}"
-                + "]",
-            "reinit-empty-query-substitution");
+                + "]");
 
         service.addSubstitutionQueryParam("api_key");
 
@@ -509,7 +490,7 @@ public class ApproovServiceMiniSdkTest {
     
     @Test
     public void setDataHashInTokenDirect() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-data-hash");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         
         // Set data hash manually
         awaitResolvedPromise(promise -> service.setDataHashInToken("manual-data-hash", promise));
@@ -524,7 +505,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void setDataHashInTokenEmptyClearsPayClaim() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-data-hash-empty");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         awaitResolvedPromise(promise -> service.setDataHashInToken("", promise));
 
@@ -538,7 +519,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void setDataHashInTokenNullRejectsAndDoesNotAffectWorkerRequest() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-data-hash-null");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         PromiseResult rejected = awaitPromise(promise -> service.setDataHashInToken(null, promise));
         assertEquals("setDataHashInToken", rejected.code);
@@ -554,7 +535,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void setBindingHeaderMissing() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-binding-missing");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.setBindingHeader("X-Custom-Binding");
 
         // Request WITHOUT X-Custom-Binding
@@ -568,7 +549,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void setBindingHeaderEmptyDoesNotAddPayClaim() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-binding-empty");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.setBindingHeader("X-Custom-Binding");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder()
@@ -585,7 +566,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovUsesCustomHeaders() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.setTokenHeader("Custom-Token", "Prefix ");
         service.setTraceIDHeader("Custom-TraceID");
 
@@ -602,7 +583,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovCanDisableTraceID() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.setTraceIDHeader(null);
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
@@ -612,7 +593,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovInjectsStatusWhenNoToken() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}");
 
@@ -622,7 +603,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovInjectsStatusWithCustomMutator() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
 
         // Use a custom mutator that allows POOR_NETWORK to proceed
@@ -644,7 +625,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovCanSignProceedingFailureStatusesWhenStatusIsUsedAsToken() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario(apiDomainScenario());
         service.setUseApproovStatusIfNoToken(true);
         RecordingProceedingSigningMutator signer = new RecordingProceedingSigningMutator();
         signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
@@ -680,7 +661,7 @@ public class ApproovServiceMiniSdkTest {
      */
     @Test
     public void fetchWithApproovDoesNotSignByDefault() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-default-unsigned");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         assertSame("no mutator was installed, so the default must be active",
             ApproovServiceMutator.DEFAULT, ApproovService.getServiceMutator());
@@ -709,7 +690,7 @@ public class ApproovServiceMiniSdkTest {
      */
     @Test
     public void fetchWithApproovSignsWhenPolicyMutatorOptsIn() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-optin-signed");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         awaitResolvedPromise(promise ->
             service.setServiceMutatorType(PolicyMutator.BIT_NO_APPROOV_SERVICE, true, "install", promise));
@@ -730,7 +711,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovAddsInstallMessageSigningHeaders() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-install-signing");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         RecordingMessageSigningMutator signer = new RecordingMessageSigningMutator();
         signer.setDefaultFactory(
@@ -762,7 +743,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovAddsAccountMessageSigningHeaders() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-account-signing");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         RecordingMessageSigningMutator signer = new RecordingMessageSigningMutator();
         signer.setDefaultFactory(
@@ -794,7 +775,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovSkipsSigningWhenInstallSignatureIsUnavailable() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-signing-fallback");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         FailingInstallMessageSigningMutator signer = new FailingInstallMessageSigningMutator();
         signer.setDefaultFactory(
@@ -823,7 +804,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovOnlyAddsDigestWhenSignedRequestHasABody() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-digest-body");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         RecordingMessageSigningMutator signer = new RecordingMessageSigningMutator();
         signer.setDefaultFactory(
@@ -853,7 +834,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchWithApproovReplacesStaleSigningHeadersWithoutDuplicatingThem() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-single-signature");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         RecordingMessageSigningMutator signer = new RecordingMessageSigningMutator();
         signer.setDefaultFactory(
@@ -885,30 +866,31 @@ public class ApproovServiceMiniSdkTest {
     }
 
     @Test
-    public void fetchWithApproovProceedsWithoutTokenForNoApproovService() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+    public void fetchWithApproovProceedsWithAnEmptyTokenForNoApproovService() throws Exception {
+        initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson("{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\"}}");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
-        assertNull(getHeader(reply, "Approov-Token"));
-        assertNull(getHeader(reply, "Approov-TraceID"));
+        // NO_APPROOV_SERVICE proceeds with an empty token header and the trace ID of the failure
+        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertNotNull(getHeader(reply, "Approov-TraceID"));
     }
 
     @Test
-    public void fetchWithApproovOmitsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+    public void fetchWithApproovSendsEmptyTokenAndTraceHeadersWhenProceedingWithoutArtifacts() throws Exception {
+        initializeServiceWithScenario(apiDomainScenario());
         AttesterProxyController.setNextAttestationDirectiveJson(
             "{\"operation\":\"fetchApproovToken\",\"response\":{\"status\":\"NO_APPROOV_SERVICE\",\"token\":\"\",\"traceID\":\"\"}}"
         );
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL()).build());
-        assertNull(getHeader(reply, "Approov-Token"));
-        assertNull(getHeader(reply, "Approov-TraceID"));
+        assertEquals("", getHeader(reply, "Approov-Token"));
+        assertEquals("", getHeader(reply, "Approov-TraceID"));
     }
 
     @Test
     public void fetchWithApproovLeavesUnprotectedWorkerUnmodified() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getUnprotectedURL()).build());
         assertNull(getHeader(reply, "Approov-Token"));
@@ -917,7 +899,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void unprotectedDomainsAreUnaffectedByPinningFailures() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-unprotected-pinning");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         AttesterProxyController.setNextPinningDirectiveJson("{\"operation\": \"getPins\", \"shouldFail\": true}");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getUnprotectedURL()).build());
@@ -928,7 +910,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void exclusionUrlForProtectedWorkerLeavesRequestUnmodified() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.addExclusionURLRegex("^.*excluded.*$");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL() + "/excluded").build());
@@ -939,7 +921,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void excludedProtectedUrlGetsPinningWithoutTokenTraceOrSigning() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-excluded-pinning-only");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.addExclusionURLRegex("^.*excluded.*$");
 
         Request request = new Request.Builder()
@@ -957,7 +939,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void excludedProtectedUrlLeavesRequestArtifactFree() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-excluded-pinning-failure");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         service.addExclusionURLRegex("^.*excluded.*$");
 
         JSONObject reply = fetchNetworkReply(new Request.Builder().url(getTargetURL() + "/excluded").build());
@@ -967,11 +949,9 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void removeSubstitutionHeaderRevertsBehavior() throws Exception {
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
-                + "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}",
-            "reinit-header-sub"
-        );
+                + "\"initialSecureStrings\": {\"header-key\": \"header-secret\"}");
         service.addSubstitutionHeader("Api-Key", "");
 
         // 1. Verify substitution happens
@@ -992,11 +972,9 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void removeSubstitutionQueryParamRevertsBehavior() throws Exception {
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
-                + "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}",
-            "reinit-query-sub"
-        );
+                + "\"initialSecureStrings\": {\"query-key\": \"query-secret\"}");
         service.addSubstitutionQueryParam("api_key");
 
         // 1. Verify substitution happens
@@ -1015,7 +993,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void removeExclusionURLRegexRevertsBehavior() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
         String regex = "^.*excluded.*$";
         service.addExclusionURLRegex(regex);
 
@@ -1037,7 +1015,7 @@ public class ApproovServiceMiniSdkTest {
 
     @Test
     public void fetchTokenReturnsSignedTokenWithExpectedClaims() throws Exception {
-        reinitializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]", "reinit-target-host");
+        initializeServiceWithScenario("\"protectedDomains\": [\"" + getTargetHost() + "\"]");
 
         PromiseResult resolved = awaitResolvedPromise(promise -> service.fetchToken(getTargetURL(), promise));
         String token = (String) resolved.value;
@@ -1098,13 +1076,12 @@ public class ApproovServiceMiniSdkTest {
     @Test
     public void fetchWithApproovSubstitutesShortAndLongSecureStringValues() throws Exception {
         String longValue = repeat("v", 2048);
-        reinitializeServiceWithScenario(
+        initializeServiceWithScenario(
             "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
                 + "\"fetchSecureString\": ["
                 + "{\"key\":\"header-key\",\"status\":\"SUCCESS\",\"secureString\":\"x\"},"
                 + "{\"key\":\"query-key\",\"status\":\"SUCCESS\",\"secureString\":" + JSONObject.quote(longValue) + "}"
-                + "]",
-            "reinit-substitution-ranges");
+                + "]");
         service.addSubstitutionHeader("Api-Key", "");
         service.addSubstitutionQueryParam("api_key");
 
@@ -1258,13 +1235,22 @@ public class ApproovServiceMiniSdkTest {
         return value.repeat(count);
     }
 
-    private void reinitializeServiceWithScenario(String body, String comment) throws Exception {
+    private void initializeServiceWithScenario(String body) throws Exception {
         AttesterProxyController.reset();
+        // the SDK reads the scenario on the first initialize of a process
+        AttesterProxyController.resetSdkForTesting();
         AttesterProxyController.loadTokenSigningConfigFile("../core-service-layers-testing/mini-sdk/attester-proxy/token-signing-config.json");
         AttesterProxyController.loadScenarioJson(scenarioJson(uniqueCaseName("rn"), body));
         service = new ApproovService(reactContext);
         resetServiceState();
-        awaitResolvedPromise(promise -> service.initialize(validInitialConfig, comment, promise));
+        awaitResolvedPromise(promise -> service.initialize(validInitialConfig, null, promise));
+    }
+
+    // a scenario protecting the target host and listing it in the SDK pin set with no pins, so
+    // that a token fetch failure for it is handled as one for an Approov API domain
+    private String apiDomainScenario() {
+        return "\"protectedDomains\": [\"" + getTargetHost() + "\"],"
+            + "\"pins\": {\"public-key-sha256\": {\"" + getTargetHost() + "\": []}}";
     }
 
     private String getTargetURL() {
@@ -1285,19 +1271,12 @@ public class ApproovServiceMiniSdkTest {
     private void resetServiceState() throws Exception {
         setStaticField("isInitialized", false);
         setStaticField("initialConfig", null);
-        setInstanceField("pendingPrefetch", false);
     }
 
     private void setStaticField(String name, Object value) throws Exception {
         Field field = ApproovService.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(null, value);
-    }
-
-    private void setInstanceField(String name, Object value) throws Exception {
-        Field field = ApproovService.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(service, value);
     }
 
     private interface PromiseAction {

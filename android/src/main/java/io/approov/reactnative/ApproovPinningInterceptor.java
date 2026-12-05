@@ -39,6 +39,8 @@ import okhttp3.Response;
  * a configuration update; existing clients see the replacement on their next exchange.
  */
 public final class ApproovPinningInterceptor implements Interceptor {
+    private static final String TAG = "ApproovService";
+
     // Share immutable pins across clients, but do not cache handshake approvals. Each HTTPS
     // exchange validates its hostname and certificate chain against the current pin set.
     private volatile CertificatePinner certificatePinner = CertificatePinner.DEFAULT;
@@ -56,6 +58,40 @@ public final class ApproovPinningInterceptor implements Interceptor {
     }
 
     CertificatePinner getCertificatePinner() {
+        return certificatePinner;
+    }
+
+    /**
+     * Builds the pins again from the SDK if there are none. The SDK may provide no pins until a token
+     * has been fetched for the installation, and that fetch may be a direct method that never reports
+     * the configuration change to a request, so an empty pin set is built again before each
+     * connection check until it has pins. If the SDK cannot give the pins, the connection relies on
+     * OS trust, as a host with no pins does, and one error names the host and the cause, never a pin.
+     *
+     * @param host the host of the connection, for the log
+     * @return the pins to check the connection against
+     */
+    private CertificatePinner rebuildIfEmpty(String host) {
+        ApproovService service = ApproovService.latest();
+        if ((service == null) || !service.isApproovEnabled())
+            return certificatePinner;
+        // the SDK is read outside the service monitor, which the JS thread also takes
+        CertificatePinner built;
+        try {
+            built = ApproovCertificatePinner.build(true);
+        } catch (RuntimeException e) {
+            ApproovService.log(ApproovService.LOG_ERROR, TAG, "Approov pins could not be read for " + host
+                    + ", relying on OS trust: " + e.getClass().getName());
+            return certificatePinner;
+        }
+        if (!built.getPins().isEmpty()) {
+            // the service monitor orders this with the other rebuilds, and pins are only ever added to
+            // an empty set here, so a rebuild made meanwhile wins
+            synchronized (service) {
+                if (certificatePinner.getPins().isEmpty() && service.isApproovEnabled())
+                    certificatePinner = built;
+            }
+        }
         return certificatePinner;
     }
 
@@ -99,6 +135,8 @@ public final class ApproovPinningInterceptor implements Interceptor {
         // satisfy a pin. OkHttp 3.x and 4.0 returned the raw list. ApproovPinningChainTest
         // covers this.
         CertificatePinner pins = certificatePinner;
+        if (pins.getPins().isEmpty())
+            pins = rebuildIfEmpty(request.url().host());
         try {
             pins.check(request.url().host(), handshake.peerCertificates());
         } catch (SSLPeerUnverifiedException failure) {

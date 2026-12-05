@@ -23,6 +23,8 @@ ApproovService.initialize(config: string, comment?: string | null);
 
 This function returns a `Promise` that is resolved when the operation is completed. You should always make this call soon after your app is started. Other network requests may be delayed for a short period until this call is made.
 
+Each successful `initialize()` resets the runtime configuration, including `setUseApproovStatusIfNoToken` and the service mutator. Set them again after `initialize()`. See [Configuration Is Reset By Initialization](ADVANCED.md#configuration-is-reset-by-initialization).
+
 Passing an empty config string leaves the React Native service layer initialized while disabling Approov SDK processing. In that mode requests are forwarded as standard network traffic without Approov token injection, secure string substitution, message signing, or dynamic pinning.
 
 This empty-config mode is intended as a bootstrap or bypass state for advanced integrations. A later call to `initialize()` with a non-empty valid config string is allowed and will then enable the native Approov SDK. By contrast, reinitializing from one non-empty config string to a different non-empty config string still rejects.

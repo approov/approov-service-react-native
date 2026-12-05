@@ -72,7 +72,7 @@ export declare class ApproovService {
    * Pass a proceed bitmask assembled from `ApproovService.ReturnDecision` bits
    * (or an `ApproovService.MutatorPreset` value) to control which failure
    * statuses proceed rather than block. Pass `ApproovService.MutatorPreset.DEFAULT`
-   * to restore the built-in message-signing default.
+   * to restore the built-in default mutator, which does not sign requests.
    *
    * The optional `options.sign` flag defaults to `true` (HTTP Message Sign the
    * processed request). Pass `{ sign: false }` to proceed per the mask but send

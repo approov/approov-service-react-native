@@ -495,18 +495,14 @@ public class ProceedOnSelectedStatusesMutator extends ApproovDefaultMessageSigni
 }
 ```
 
-Register it before React Native networking starts:
+Install the mutator after each successful `initialize()`, because `initialize()` puts the default mutator back. For example, call this code from a method of your own native module that your JavaScript calls after `await ApproovService.initialize(...)`, or from the `onInitialized` callback of `ApproovProvider`.
 
 ```java
-import android.app.Application;
-
 import io.approov.reactnative.ApproovService;
 
-public class MainApplication extends Application {
-    @Override
-    public void onCreate() {
-        super.onCreate();
-
+public final class ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    public static void install() {
         ApproovService.setServiceMutator(new ProceedOnSelectedStatusesMutator());
     }
 }
@@ -547,17 +543,15 @@ final class ProceedOnSelectedStatusesMutator: ApproovServiceMutator {
 }
 ```
 
-Register it during app startup:
+Install it after each successful `initialize()`, as on Android:
 
 ```swift
 import approov_service_react_native
 
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+enum ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    static func install() {
         ApproovServiceMutatorBridge.shared.serviceMutator = ProceedOnSelectedStatusesMutator()
-        return true
     }
 }
 ```
@@ -604,70 +598,59 @@ On Android, create a class implementing `io.approov.reactnative.ApproovServiceMu
 ```java
 package com.yourcompany.yourapp;
 
+import com.criticalblue.approovsdk.Approov;
+
+import io.approov.reactnative.ApproovException;
+import io.approov.reactnative.ApproovRequestMutations;
+import io.approov.reactnative.ApproovService;
 import io.approov.reactnative.ApproovServiceMutator;
-import io.approov.reactnative.ApproovServiceMutatorDefault;
-import com.approov.service.ApproovService;
-import com.approov.service.TokenFetchResult;
 import okhttp3.Request;
-import java.io.IOException;
 
 public class EnforceTokenMutator implements ApproovServiceMutator {
-    
-    private ApproovServiceMutator signer;
+
+    private final ApproovServiceMutator signer;
 
     public EnforceTokenMutator(ApproovServiceMutator signer) {
         this.signer = signer;
     }
 
     @Override
-    public boolean handleInterceptorFetchTokenResult(TokenFetchResult approovResults, String url) throws IOException {
-        if (approovResults.getStatus() == TokenFetchResult.Status.NO_APPROOV_SERVICE) {
-            throw new IOException("Approov service not available. Token required.");
+    public boolean handleInterceptorFetchTokenResult(ApproovService service,
+            Approov.TokenFetchResult approovResults, String url) throws ApproovException {
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.NO_APPROOV_SERVICE) {
+            throw new ApproovException("Approov service not available. Token required.");
         }
-        return ApproovServiceMutatorDefault.getInstance().handleInterceptorFetchTokenResult(approovResults, url);
-    }
-    
-    @Override
-    public boolean handleInterceptorShouldProcessRequest(Request request) throws IOException {
-        return ApproovServiceMutatorDefault.getInstance().handleInterceptorShouldProcessRequest(request);
+        return ApproovServiceMutator.super.handleInterceptorFetchTokenResult(service, approovResults, url);
     }
 
     @Override
-    public Request handleInterceptorProcessedRequest(Request request, ApproovServiceMutator.ApproovRequestMutations changes) throws IOException {
-        // We MUST call the signer here so that message signing still works!
+    public Request handleInterceptorProcessedRequest(ApproovService service, Request request,
+            ApproovRequestMutations changes) throws ApproovException {
+        // call the signer here so that message signing still works
         if (signer != null) {
-            return signer.handleInterceptorProcessedRequest(request, changes);
+            return signer.handleInterceptorProcessedRequest(service, request, changes);
         }
         return request;
     }
 }
 ```
 
-Register this mutator combined with the message signer configuration before initializing your React Native application (e.g., in `MainApplication.java` inside `onCreate`):
+Install the mutator after each successful `initialize()`, because `initialize()` puts the default mutator back. For example, call this code from a method of your own native module that your JavaScript calls after `await ApproovService.initialize(...)`, or from the `onInitialized` callback of `ApproovProvider`.
 
 ```java
-import io.approov.reactnative.ApproovService;
 import io.approov.reactnative.ApproovDefaultMessageSigning;
+import io.approov.reactnative.ApproovService;
 
-public class MainApplication extends Application implements ReactApplication {
-  @Override
-  public void onCreate() {
-    super.onCreate();
-    
-    // 1. Configure the signer natively (or skip if disabling signing)
-    ApproovDefaultMessageSigning.SignatureParametersFactory factory = 
-        ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-    ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning();
-    signer.setDefaultFactory(factory);
+public final class ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    public static void install() {
+        // 1. Configure the signer natively (or skip if disabling signing)
+        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning();
+        signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
 
-    // 2. Wrap it with your custom mutator
-    EnforceTokenMutator myMutator = new EnforceTokenMutator(signer);
-
-    // 3. Register custom mutator BEFORE React Native networking starts
-    ApproovService.setServiceMutator(myMutator);
-    
-    // ... remaining React Native init
-  }
+        // 2. Wrap it with your custom mutator, and 3. install it
+        ApproovService.setServiceMutator(new EnforceTokenMutator(signer));
+    }
 }
 ```
 
@@ -711,27 +694,20 @@ class EnforceTokenMutator: ApproovServiceMutator {
 }
 ```
 
-Register your mutator in `AppDelegate.swift` or `AppDelegate.mm`:
+Install your mutator after each successful `initialize()`, as on Android:
 
 ```swift
 import approov_service_react_native
 
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        
+enum ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    static func install() {
         // 1. Configure the signer natively
-        let factory = ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
         let signer = ApproovDefaultMessageSigning()
-        _ = signer.setDefaultFactory(factory)
-        
-        // 2. Wrap it
-        let myMutator = EnforceTokenMutator(signer: signer)
-        
-        // 3. Register it with the React Native Bridge BEFORE React Native init
-        ApproovServiceMutatorBridge.shared.serviceMutator = myMutator
-        
-        return true
+        _ = signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory())
+
+        // 2. Wrap it, and 3. install it
+        ApproovServiceMutatorBridge.shared.serviceMutator = EnforceTokenMutator(signer: signer)
     }
 }
 ```

@@ -3,6 +3,7 @@
 ## [3.7.0] - 2026-12-02
 
 - **Breaking: Approov SDK 3.7.0 and iOS 12**: the package uses Approov SDK 3.7.0 on Android and iOS. The minimum iOS version is now 12.0.
+- **Breaking: Podfile line for the iOS SDK**: SDK 3.7.0 is not on the CocoaPods trunk. Add `pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'` to the app target in your Podfile. For an Expo app, use the config plugin in the [README](README.md#manifest--project-changes).
 - **Added: combined message signer**: `setServiceMutatorType(mask, { signature: 'both' })` adds the install and the account signature. Natively, `ApproovDefaultMessageSigning.combined()` and `combined(decisions)` (Android) or `combined(decisions:)` (iOS) do the same with the decisions you pass. See [Message Signing](ADVANCED.md#message-signing).
 - **Added: standard native mutators**: `ApproovServiceMutator.CLOSE_FAILURE` and `ApproovServiceMutator.ALWAYS_PROCEED` (Android), `.CLOSE_FAILURE` and `.ALWAYS_PROCEED` (iOS). `DEFAULT` does not change.
 - **Added: `getServerAdjustedCurrentTimeMS()`**: the current time corrected to the Approov servers' clock. See [REFERENCE.md](REFERENCE.md#getserveradjustedcurrenttimems).

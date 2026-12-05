@@ -51,6 +51,37 @@ pod install
 
 Do not worry if this generates warnings about duplicate UUIDs.
 
+Expo makes `ios/Podfile` again on each `expo prebuild`, which removes the line above. In an Expo app, add this config plugin to your app, for example as `plugins/withApproovPod.js`. It adds the line to the app target of the Podfile. The package does not depend on Expo, so the plugin is part of your app.
+
+```javascript
+const fs = require('fs');
+const path = require('path');
+const { withDangerousMod } = require('expo/config-plugins');
+
+const APPROOV_POD = "pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'";
+
+module.exports = function withApproovPod(config) {
+  return withDangerousMod(config, ['ios', async (config) => {
+    const podfile = path.join(config.modRequest.platformProjectRoot, 'Podfile');
+    const contents = fs.readFileSync(podfile, 'utf8');
+    if (!contents.includes("pod 'approov-ios-sdk'")) {
+      fs.writeFileSync(podfile, contents.replace(/(target '[^']+' do\n)/, `$1  ${APPROOV_POD}\n`));
+    }
+    return config;
+  }]);
+};
+```
+
+Then add the plugin to `app.json`:
+
+```json
+{
+  "expo": {
+    "plugins": ["./plugins/withApproovPod"]
+  }
+}
+```
+
 For Android, if the manifest merge reports a conflict on `application@label`, add `tools:replace="android:label"` to your `<application>` element. The `tools` prefix needs `xmlns:tools="http://schemas.android.com/tools"` on the `<manifest>` element.
 
 ## Initializing Approov

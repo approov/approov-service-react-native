@@ -714,9 +714,11 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   if ([_originalDelegate
           respondsToSelector:@selector(URLSession:task:didCompleteWithError:)])
     [_originalDelegate URLSession:session task:task didCompleteWithError:error];
+  // the error domain and code only: the error description holds the failing
+  // URL, with any secure string substituted in its query
   if (error) {
-    ApproovLogE(@"session task completed with error: %@",
-                error.debugDescription);
+    ApproovLogE(@"session task completed with error: %@ %ld", error.domain,
+                (long)error.code);
   }
 }
 
@@ -731,9 +733,10 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
   if ([_originalDelegate respondsToSelector:@selector(URLSession:
                                                 didBecomeInvalidWithError:)])
     [_originalDelegate URLSession:session didBecomeInvalidWithError:error];
+  // the error domain and code only, as the error description can hold a URL
   if (error) {
-    ApproovLogE(@"session did become invalid with error: %@",
-                error.debugDescription);
+    ApproovLogE(@"session did become invalid with error: %@ %ld", error.domain,
+                (long)error.code);
   }
 }
 

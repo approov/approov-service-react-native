@@ -1634,7 +1634,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   NSString *url = updatedRequest.URL.absoluteString;
   if ([host isEqualToString:@"localhost"]) {
     if (!suppressLoggingUnknownURL)
-      ApproovLogD(@"localhost forwarded: %@", url);
+      ApproovLogD(@"localhost forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1653,7 +1653,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   });
   if ([debugDevelopmentHosts containsObject:host]) {
     if (!suppressLoggingUnknownURL)
-      ApproovLogD(@"development host forwarded: %@", url);
+      ApproovLogD(@"development host forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1669,9 +1669,9 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
     __block BOOL firstUninitializedForward = NO;
     dispatch_once(&uninitializedForwardReported, ^{ firstUninitializedForward = YES; });
     if (firstUninitializedForward)
-      ApproovLogW(@"uninitialized forwarded (await ApproovService.initialize() before protected requests): %@", url);
+      ApproovLogW(@"uninitialized forwarded (await ApproovService.initialize() before protected requests): %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"uninitialized forwarded: %@", url);
+      ApproovLogD(@"uninitialized forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1684,9 +1684,9 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
     __block BOOL firstBypassForward = NO;
     dispatch_once(&bypassForwardReported, ^{ firstBypassForward = YES; });
     if (firstBypassForward)
-      ApproovLogI(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", url);
+      ApproovLogI(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", url);
+      ApproovLogD(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1714,7 +1714,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
                               range:NSMakeRange(0, [url length])];
       if (match) {
         if (!suppressLoggingUnknownURL)
-          ApproovLogD(@"excluded url: %@", url);
+          ApproovLogD(@"excluded url: %@", [ApproovService loggableURL:updatedRequest.URL]);
         return [ApproovInterceptorResult
             createWithRequest:updatedRequest
                    withAction:ApproovInterceptorActionProceed
@@ -1737,9 +1737,9 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
     if (firstMainThreadForward)
       ApproovLogW(@"main thread request forwarded WITHOUT Approov protection (no token, "
                   @"no signing); a token fetch would block the main thread. Start "
-                  @"protected requests from a background thread: %@", url);
+                  @"protected requests from a background thread: %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"main thread request forwarded: %@", url);
+      ApproovLogD(@"main thread request forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed

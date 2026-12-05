@@ -695,7 +695,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                 request:(NSURLRequest *)request {
   ApproovLogD(@"intercepting %@ %@ %@ for session %p (delegate: %@, requests: "
               @"%lu)",
-              taskType, request.HTTPMethod, request.URL, session,
+              taskType, request.HTTPMethod, [ApproovService loggableURL:request.URL], session,
               metadata.delegateClassName, (unsigned long)metadata.requestCount);
 
   dispatch_async(_sessionRegistryQueue, ^{
@@ -714,7 +714,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
   if (service == nil) {
     ApproovLogW(@"skipping %@ interception for %@ on session %p because "
                 @"ApproovService is not yet available",
-                taskType, request.URL, session);
+                taskType, [ApproovService loggableURL:request.URL], session);
     return [ApproovInterceptorResult createWithRequest:request
                                             withAction:
                                                 ApproovInterceptorActionProceed
@@ -766,7 +766,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
 
   ApproovLogD(@"task mutation [%@] %@ token=%@->%@->%@ trace=%@->%@ action=%ld "
               @"message=%@",
-              taskType, request.URL, [self headerStateForValue:tokenBefore],
+              taskType, [ApproovService loggableURL:request.URL], [self headerStateForValue:tokenBefore],
               [self headerStateForValue:tokenAfterIntercept],
               [self headerStateForValue:tokenAfterMutator],
               [self headerStateForValue:traceAfterIntercept],
@@ -1017,7 +1017,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
             return RSSWCallOriginal(request);
           }
           ApproovLogD(@"observed dataTaskWithRequest: for session %p %@", self,
-                      request.URL);
+                      [ApproovService loggableURL:request.URL]);
           // Thread-safe session lookup
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
@@ -1058,7 +1058,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
             ApproovLogD(
                 @"skipping dataTaskWithRequest for unregistered session "
                 @"%p %@ %@",
-                self, request.HTTPMethod, request.URL);
+                self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request);
           }
         }),
@@ -1082,7 +1082,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           }
           ApproovLogD(@"observed dataTaskWithRequest:completionHandler: for "
                       @"session %p %@",
-                      self, request.URL);
+                      self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1117,7 +1117,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"dataTaskWithRequest:completionHandler:"];
             ApproovLogD(@"skipping dataTaskWithRequest:completionHandler: for "
                         @"unregistered session %p %@ %@",
-                        self, request.HTTPMethod, request.URL);
+                        self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request, completionHandler);
           }
         }),
@@ -1138,7 +1138,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
             return RSSWCallOriginal(url);
           }
           ApproovLogD(@"observed dataTaskWithURL: for session %p %@", self,
-                      url);
+                      [ApproovService loggableURL:url]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1172,7 +1172,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"dataTaskWithURL:"];
             ApproovLogD(@"skipping dataTaskWithURL: for unregistered session "
                         @"%p %@",
-                        self, url);
+                        self, [ApproovService loggableURL:url]);
             return RSSWCallOriginal(url);
           }
         }),
@@ -1196,7 +1196,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           }
           ApproovLogD(@"observed dataTaskWithURL:completionHandler: for "
                       @"session %p %@",
-                      self, url);
+                      self, [ApproovService loggableURL:url]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1233,7 +1233,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"dataTaskWithURL:completionHandler:"];
             ApproovLogD(@"skipping dataTaskWithURL:completionHandler: for "
                         @"unregistered session %p %@",
-                        self, url);
+                        self, [ApproovService loggableURL:url]);
             return RSSWCallOriginal(url, completionHandler);
           }
         }),
@@ -1280,7 +1280,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           ApproovLogD(
               @"observed uploadTaskWithRequest:fromData: for session %p "
               @"%@",
-              self, request.URL);
+              self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1313,7 +1313,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"uploadTaskWithRequest:fromData:"];
             ApproovLogD(@"skipping uploadTaskWithRequest:fromData: for "
                         @"unregistered session %p %@ %@",
-                        self, request.HTTPMethod, request.URL);
+                        self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request, bodyData);
           }
         }),
@@ -1340,7 +1340,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           ApproovLogD(
               @"observed uploadTaskWithRequest:fromData:completionHandler: "
               @"for session %p %@",
-              self, request.URL);
+              self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1377,7 +1377,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
             ApproovLogD(
                 @"skipping uploadTaskWithRequest:fromData:completionHandler: "
                 @"for unregistered session %p %@ %@",
-                self, request.HTTPMethod, request.URL);
+                self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request, bodyData, completionHandler);
           }
         }),
@@ -1399,7 +1399,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           ApproovLogD(
               @"observed uploadTaskWithRequest:fromFile: for session %p "
               @"%@",
-              self, request.URL);
+              self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1432,7 +1432,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"uploadTaskWithRequest:fromFile:"];
             ApproovLogD(@"skipping uploadTaskWithRequest:fromFile: for "
                         @"unregistered session %p %@ %@",
-                        self, request.HTTPMethod, request.URL);
+                        self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request, fileURL);
           }
         }),
@@ -1458,7 +1458,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           ApproovLogD(
               @"observed uploadTaskWithRequest:fromFile:completionHandler: "
               @"for session %p %@",
-              self, request.URL);
+              self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1495,7 +1495,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
             ApproovLogD(
                 @"skipping uploadTaskWithRequest:fromFile:completionHandler: "
                 @"for unregistered session %p %@ %@",
-                self, request.HTTPMethod, request.URL);
+                self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request, fileURL, completionHandler);
           }
         }),
@@ -1515,7 +1515,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
           }
           ApproovLogD(@"observed uploadTaskWithStreamedRequest: for session %p "
                       @"%@",
-                      self, request.URL);
+                      self, [ApproovService loggableURL:request.URL]);
           __block SessionMetadata *metadata = nil;
           dispatch_sync(interceptor->_sessionRegistryQueue, ^{
             metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1548,7 +1548,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
                                                    taskType:@"uploadTaskWithStreamedRequest:"];
             ApproovLogD(@"skipping uploadTaskWithStreamedRequest: for "
                         @"unregistered session %p %@ %@",
-                        self, request.HTTPMethod, request.URL);
+                        self, request.HTTPMethod, [ApproovService loggableURL:request.URL]);
             return RSSWCallOriginal(request);
           }
         }),
@@ -1729,7 +1729,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1773,7 +1773,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request, completionHandler);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1814,7 +1814,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(url);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, url);
+                        self, [ApproovService loggableURL:url]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1859,7 +1859,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(url, completionHandler);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, url);
+                        self, [ApproovService loggableURL:url]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1906,7 +1906,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request, bodyData);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1952,7 +1952,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request, bodyData, completionHandler);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -1995,7 +1995,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request, fileURL);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -2040,7 +2040,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request, fileURL, completionHandler);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];
@@ -2082,7 +2082,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
               return RSSWCallOriginal(request);
             }
             ApproovLogD(@"observed %@ for session %p %@ [recovered]", label,
-                        self, request.URL);
+                        self, [ApproovService loggableURL:request.URL]);
             __block SessionMetadata *metadata = nil;
             dispatch_sync(interceptor->_sessionRegistryQueue, ^{
               metadata = [interceptor->_pinnedSessions objectForKey:self];

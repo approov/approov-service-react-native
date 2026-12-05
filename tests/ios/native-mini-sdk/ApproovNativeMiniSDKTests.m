@@ -1922,6 +1922,63 @@ static void TestPartialCallerDelegateDoesNotStallTask(void) {
   AssertNotNil(HeaderValue(reply, @"Approov-Token"), @"Protected request should carry a token");
 }
 
+// A failed task with a substituted query does not put the query in any log line. The first task fails
+// its pin check, so the pinning delegate logs the task error, whose failing URL holds the substituted
+// query. The second task is made from the processed request of the first, as an app that sends a request
+// again can do, and is cancelled, so the interceptor logs a request that holds the secure string and the
+// pinning delegate logs a second task error. Every log line is captured at the most verbose level.
+static void TestFailedTaskWithSubstitutedQueryLogsNoQuery(void) {
+  NSString *secret = @"query-secret-for-log-check";
+  RedirectTestServiceWithSecrets([NSString stringWithFormat:@"{\"query-key\":\"%@\"}", secret]);
+  NSMutableArray<NSString *> *lines = [NSMutableArray array];
+  int previousLevel = getApproovLogLevel();
+  setApproovLogLevel(APPROOV_EXTREME);
+  ApproovLogSinkForTesting = ^(int level, NSString *line) {
+    (void)level;
+    @synchronized(lines) {
+      [lines addObject:line];
+    }
+  };
+
+  ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:caller
+                                                   delegateQueue:nil];
+  [MiniSDKAttesterProxyController setNextPinningDirectiveJSON:@"{\"operation\": \"getPins\", \"shouldFail\": true}"];
+  NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/fail?api_key=query-key", TargetURL()]];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:[NSURLRequest requestWithURL:url]];
+  AssertTrue([task.currentRequest.URL.absoluteString containsString:secret],
+             @"The task should carry the substituted query");
+  [task resume];
+  BOOL completed = dispatch_semaphore_wait(caller.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC))) == 0;
+  AssertTrue(completed, @"The task with the wrong pins should complete");
+  AssertNotNil(caller.error, @"The task with the wrong pins should fail");
+
+  NSURLSessionDataTask *again = [session dataTaskWithRequest:task.currentRequest];
+  [again resume];
+  [again cancel];
+  completed = dispatch_semaphore_wait(caller.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC))) == 0;
+  AssertTrue(completed, @"The cancelled task should complete");
+  [session invalidateAndCancel];
+
+  ApproovLogSinkForTesting = nil;
+  setApproovLogLevel(previousLevel);
+  NSArray<NSString *> *captured;
+  @synchronized(lines) {
+    captured = [lines copy];
+  }
+  BOOL sawTaskError = NO;
+  for (NSString *line in captured) {
+    if ([line containsString:@"session task completed with error"])
+      sawTaskError = YES;
+    AssertTrue(![line containsString:secret], [NSString stringWithFormat:@"A log line holds the secure string: %@",
+                                                   [line stringByReplacingOccurrencesOfString:secret withString:@"<secret>"]]);
+    AssertTrue(![line containsString:@"api_key="], [NSString stringWithFormat:@"A log line holds the query: %@",
+                                                        [line stringByReplacingOccurrencesOfString:secret withString:@"<secret>"]]);
+  }
+  AssertTrue(sawTaskError, @"The task error log line should be captured");
+}
+
 // TESTING_REQUIREMENTS 2 (Redirect Followups Are Reclassified) case 1 and 4b:
 // a redirect from a protected API to a host Approov does not protect carries
 // nothing Approov added, the secure string goes back to its placeholder, and the
@@ -3723,6 +3780,7 @@ int main(void) {
       ^{ TestInterceptRequestDefaultsNoApproovServiceToProceed(); },
       ^{ TestInterceptRequestHonorsCustomNoApproovServiceBlocks(); },
       ^{ TestPartialCallerDelegateDoesNotStallTask(); },
+      ^{ TestFailedTaskWithSubstitutedQueryLogsNoQuery(); },
       ^{ TestExpoFetchSessionDelegateIsInterceptedByDefault(); },
       ^{ TestRedirectWithAppendedValueDoesNotCarryTheSecret(); },
       ^{ TestReusedCurrentRequestDoesNotCarryCredentialsToAnotherHost(); },

@@ -350,6 +350,12 @@ public class ApproovInterceptor implements Interceptor {
                             + ": " + undelivered + ", placeholder left");
                     continue;
                 }
+                // a value that cannot be a secure string key is not looked up and stays as written
+                if (!isSecureStringKey(value.substring(prefix.length()))) {
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in header "
+                            + header + ": value is not a secure string key, placeholder left");
+                    continue;
+                }
                 approovResults = Approov.fetchSecureStringAndWait(value.substring(prefix.length()), null);
                 ApproovService.recordLastARC(approovResults);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting header: " + header + ", " + approovResults.getStatus().toString());
@@ -425,6 +431,12 @@ public class ApproovInterceptor implements Interceptor {
                 int start = matcher.start(1);
                 from = matcher.end(1);
                 String queryValue = matcher.group(1);
+                // a value that cannot be a secure string key is not looked up and stays as written
+                if (!isSecureStringKey(queryValue)) {
+                    ApproovService.log(ApproovService.LOG_DEBUG, TAG, "secure string not substituted in query "
+                            + "parameter " + queryKey + ": value is not a secure string key, placeholder left");
+                    continue;
+                }
                 approovResults = Approov.fetchSecureStringAndWait(queryValue, null);
                 ApproovService.recordLastARC(approovResults);
                 ApproovService.log(ApproovService.LOG_DEBUG, TAG, "substituting query parameter: " + queryKey + ", " + approovResults.getStatus().toString());
@@ -557,6 +569,26 @@ public class ApproovInterceptor implements Interceptor {
         if ((status == Approov.TokenFetchStatus.SUCCESS) || (status == Approov.TokenFetchStatus.UNKNOWN_KEY))
             return null;
         return status.name();
+    }
+
+    /**
+     * Determines if a substitution value can be a secure string key: 1 to 64 bytes, each one of
+     * A-Z a-z 0-9 . _ ~ -. The SDK refuses any other key, so such a value is not looked up.
+     *
+     * @param value the value the app wrote in place of a secure string
+     * @return true if the value can be a secure string key, false otherwise
+     */
+    static boolean isSecureStringKey(String value) {
+        if ((value == null) || value.isEmpty() || (value.length() > 64))
+            return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            boolean allowed = ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) || ((c >= '0') && (c <= '9'))
+                    || (c == '.') || (c == '_') || (c == '~') || (c == '-');
+            if (!allowed)
+                return false;
+        }
+        return true;
     }
 
     /**

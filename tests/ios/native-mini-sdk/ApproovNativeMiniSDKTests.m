@@ -3265,6 +3265,96 @@ static void TestSecureStringFailureSendsStatusName(void) {
   }
 }
 
+// A substitution header value after its required prefix, or a substitution query parameter value, that
+// cannot be a secure string key (empty, longer than 64 bytes, or with a character other than A-Z a-z 0-9
+// . _ ~ -) is not looked up: there is no secure string fetch and no call to the substitution hook, and the
+// value stays as the app wrote it. A valid key, also one of exactly 64 bytes, is still substituted. Each
+// value that is not a key has a fetch directive that would write a status in its place if it was fetched,
+// and the hooks record each call. This is done under the default mutator (-1) and ALWAYS_PROCEED (2047),
+// with the standard substitution decisions and with recording hooks.
+static void TestValueThatIsNotAKeyIsLeftAsWritten(void) {
+  NSString *longValue = RepeatString(@"k", 65);
+  NSString *edgeKey = RepeatString(@"e", 64);
+  NSString *jwtLike = @"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0=";
+  NSString *encoded = @"a%2Bb";
+  NSString *scenario = [NSString stringWithFormat:
+      @"\"initialSecureStrings\":{\"header-key\":\"header-secret\",\"query-key\":\"query-secret\",\"%@\":\"edge-secret\"},"
+      @"\"fetchSecureString\":[{\"key\":\"%@\",\"status\":\"REJECTED\"},{\"key\":\"%@\",\"status\":\"REJECTED\"},"
+      @"{\"key\":\"%@\",\"status\":\"REJECTED\"}]",
+      edgeKey, longValue, jwtLike, encoded];
+  const double masks[] = {-1.0, 2047.0};
+  for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
+    for (NSNumber *record in @[ @NO, @YES ]) {
+      ApproovService *service = FreshService();
+      LoadProtectedDomainScenario(scenario);
+      InitializeService(service, nil);
+      double mask = masks[i];
+      AwaitResolved(^(RCTPromiseResolveBlock resolve, RCTPromiseRejectBlock reject) {
+        [service setServiceMutatorType:mask sign:NO signatureMode:@"install" resolver:resolve rejecter:reject];
+      });
+      NSMutableArray<NSString *> *headerCalls = [NSMutableArray array];
+      NSMutableArray<NSString *> *queryCalls = [NSMutableArray array];
+      if (record.boolValue) {
+        ApproovMutatorBridgeSetHeaderSubstitutionHandler(^BOOL(id result, NSString *header, NSError **errorPointer) {
+          (void)errorPointer;
+          [headerCalls addObject:header];
+          return ((ApproovTokenFetchResult *)result).status == ApproovTokenFetchStatusSuccess;
+        });
+        ApproovMutatorBridgeSetQueryParamSubstitutionHandler(^BOOL(id result, NSString *queryKey, NSError **errorPointer) {
+          (void)errorPointer;
+          [queryCalls addObject:queryKey];
+          return ((ApproovTokenFetchResult *)result).status == ApproovTokenFetchStatusSuccess;
+        });
+      }
+      [service addSubstitutionHeader:@"Long-Key" requiredPrefix:@""];
+      [service addSubstitutionHeader:@"Authorization" requiredPrefix:@"Bearer "];
+      [service addSubstitutionHeader:@"Jwt-Key" requiredPrefix:@"Token "];
+      [service addSubstitutionHeader:@"Edge-Key" requiredPrefix:@""];
+      [service addSubstitutionHeader:@"Api-Key" requiredPrefix:@""];
+      [service addSubstitutionQueryParam:@"api_key"];
+
+      NSString *query = [NSString stringWithFormat:@"api_key=%@&api_key=%@&api_key=%@&api_key=query-key",
+                                                   longValue, encoded, jwtLike];
+      NSString *url = [NSString stringWithFormat:@"%@?%@", TargetURL(), query];
+      NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+      [request setValue:longValue forHTTPHeaderField:@"Long-Key"];
+      [request setValue:@"Bearer " forHTTPHeaderField:@"Authorization"];
+      [request setValue:[@"Token " stringByAppendingString:jwtLike] forHTTPHeaderField:@"Jwt-Key"];
+      [request setValue:edgeKey forHTTPHeaderField:@"Edge-Key"];
+      [request setValue:@"header-key" forHTTPHeaderField:@"Api-Key"];
+      ApproovInterceptorResult *result = [service interceptRequest:request];
+
+      NSString *context = [NSString stringWithFormat:@"mask %g, %@", mask,
+                                                     record.boolValue ? @"recording hooks" : @"standard hooks"];
+      AssertEqualIntegers(ApproovInterceptorActionProceed, result.action,
+                          [context stringByAppendingString:@": the request must proceed"]);
+      AssertEqualObjects(longValue, [result.request valueForHTTPHeaderField:@"Long-Key"],
+                         [context stringByAppendingString:@": a header value over 64 bytes must stay as written"]);
+      AssertEqualObjects(@"Bearer ", [result.request valueForHTTPHeaderField:@"Authorization"],
+                         [context stringByAppendingString:@": an empty value after the prefix must stay as written"]);
+      AssertEqualObjects([@"Token " stringByAppendingString:jwtLike], [result.request valueForHTTPHeaderField:@"Jwt-Key"],
+                         [context stringByAppendingString:@": a header value with a character outside the key set "
+                                                          @"must stay as written"]);
+      AssertEqualObjects(@"edge-secret", [result.request valueForHTTPHeaderField:@"Edge-Key"],
+                         [context stringByAppendingString:@": a key of 64 bytes must be substituted"]);
+      AssertEqualObjects(@"header-secret", [result.request valueForHTTPHeaderField:@"Api-Key"],
+                         [context stringByAppendingString:@": a valid header key must be substituted"]);
+      NSString *expectedQuery = [NSString stringWithFormat:@"api_key=%@&api_key=%@&api_key=%@&api_key=query-secret",
+                                                           longValue, encoded, jwtLike];
+      AssertEqualObjects(expectedQuery, result.request.URL.query,
+                         [context stringByAppendingString:@": only the valid query key must be substituted"]);
+      if (record.boolValue) {
+        NSArray<NSString *> *sortedHeaderCalls = [headerCalls sortedArrayUsingSelector:@selector(compare:)];
+        AssertEqualObjects((@[ @"Api-Key", @"Edge-Key" ]), sortedHeaderCalls,
+                           [context stringByAppendingString:@": only the valid header keys may reach the hook"]);
+        AssertEqualObjects((@[ @"api_key" ]), queryCalls,
+                           [context stringByAppendingString:@": only the valid query key may reach the hook"]);
+      }
+      ApproovMutatorBridgeReset();
+    }
+  }
+}
+
 // A secure string is substituted only if the request carries it unchanged, every occurrence of a
 // substitution query parameter is substituted on its own, the key is matched as a literal string and the
 // fragment is not searched.
@@ -3677,6 +3767,7 @@ int main(void) {
       ^{ TestSecretsOnlyAPIGetsSecureStringsWithoutTokenOrTrace(); },
       ^{ TestSecretsOnlyAPIOverHTTPKeepsPlaceholders(); },
       ^{ TestSecureStringFailureSendsStatusName(); },
+      ^{ TestValueThatIsNotAKeyIsLeftAsWritten(); },
       ^{ TestCustomMutatorMayAbortSecureStringSubstitution(); },
       ^{ TestSecureStringsSubstitutedOnlyWhenCarriedUnchanged(); },
       ^{ TestTokenLogURLHasNoUserInfoQueryOrFragment(); },

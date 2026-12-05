@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 
 import io.approov.internal.reactnative.util.sig.ComponentProvider;
@@ -338,6 +339,58 @@ public class ApproovDefaultMessageSigningTest {
         assertNull(processed.header("Signature"));
         assertNull(processed.header("Signature-Input"));
         assertEquals(1, signer.getAccountMessages().size());
+    }
+
+    @Test
+    public void combineFieldValuesGivesAPresentEmptyFieldTheEmptyString() {
+        // RFC 9421 section 2.1: only an absent field has no value
+        assertNull(ComponentProvider.combineFieldValues(null));
+        assertNull(ComponentProvider.combineFieldValues(Collections.<String>emptyList()));
+        assertEquals("", ComponentProvider.combineFieldValues(Collections.singletonList("")));
+        assertEquals("", ComponentProvider.combineFieldValues(Collections.singletonList("   ")));
+        assertEquals(", value", ComponentProvider.combineFieldValues(Arrays.asList("", "value")));
+        assertEquals(", ", ComponentProvider.combineFieldValues(Arrays.asList("", "")));
+        assertEquals("a, b", ComponentProvider.combineFieldValues(Arrays.asList(" a ", "b")));
+    }
+
+    @Test
+    public void aCoveredHeaderThatIsPresentAndEmptyIsSigned() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://api.example.com/reply")
+            .header("Approov-Token", "Bearer jwt-token")
+            .header("Approov-TraceID", "trace-123")
+            .header("Authorization", "")
+            .build();
+
+        String actualMessage = captureSignatureBase(request);
+
+        signer.clearRecordedMessages();
+        signer.setInstallSignatureBase64(derEncodedInstallSignature());
+        Request signed = signer.processedRequest(request, changes);
+
+        assertTrue(actualMessage, actualMessage.contains("\n\"authorization\": \n"));
+        assertNotNull(signed.header("Signature"));
+        assertNotNull(signed.header("Signature-Input"));
+        assertTrue(signed.header("Signature-Input").contains("\"authorization\""));
+    }
+
+    @Test
+    public void anEmptyTokenHeaderIsSigned() throws Exception {
+        Request request = new Request.Builder()
+            .url("https://api.example.com/reply")
+            .header("Approov-Token", "")
+            .header("Approov-TraceID", "trace-123")
+            .build();
+
+        String actualMessage = captureSignatureBase(request);
+
+        signer.clearRecordedMessages();
+        signer.setInstallSignatureBase64(derEncodedInstallSignature());
+        Request signed = signer.processedRequest(request, changes);
+
+        assertTrue(actualMessage, actualMessage.contains("\n\"approov-token\": \n"));
+        assertNotNull(signed.header("Signature"));
+        assertNotNull(signed.header("Signature-Input"));
     }
 
     @Test

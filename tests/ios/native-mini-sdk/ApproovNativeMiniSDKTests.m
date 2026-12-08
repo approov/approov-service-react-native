@@ -2389,6 +2389,58 @@ static void TestRedirectThatFailsProcessingFailsWithTheApproovError(void) {
   [session invalidateAndCancel];
 }
 
+// A redirect follow-up that a custom mutator aborts fails with the mutator's error for the app, but the
+// redirect log line never carries the mutator's error text, which can quote a header value.
+static void TestRedirectAbortLogsNoMutatorErrorText(void) {
+  NSString *marker = @"mutator-error-text-for-log-check";
+  RedirectTestService();
+  ApproovMutatorBridgeSetFetchTokenHandler(^BOOL(id result, NSString *url, NSError **errorPointer) {
+    (void)result;
+    (void)url;
+    if (errorPointer != NULL)
+      *errorPointer = [NSError errorWithDomain:@"io.approov.reactnative.tests"
+                                          code:1
+                                      userInfo:@{NSLocalizedDescriptionKey : marker}];
+    return NO;
+  });
+  NSMutableArray<NSString *> *lines = [NSMutableArray array];
+  int previousLevel = getApproovLogLevel();
+  setApproovLogLevel(APPROOV_EXTREME);
+  ApproovLogSinkForTesting = ^(int level, NSString *line) {
+    (void)level;
+    @synchronized(lines) {
+      [lines addObject:line];
+    }
+  };
+
+  ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:caller
+                                                   delegateQueue:nil];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:
+      AppRedirectRequest([NSString stringWithFormat:@"%@/start", TargetURL()], @"GET")];
+  NSURLRequest *followUp = OfferRedirect(session, task, 302, [NSString stringWithFormat:@"%@/final", TargetURL()], nil);
+  [task cancel];
+  [session invalidateAndCancel];
+  ApproovLogSinkForTesting = nil;
+  setApproovLogLevel(previousLevel);
+  ApproovMutatorBridgeReset();
+
+  AssertNotNil(followUp, @"An aborted redirect should complete with the mock error request");
+  NSArray<NSString *> *captured;
+  @synchronized(lines) {
+    captured = [lines copy];
+  }
+  BOOL loggedRedirect = NO;
+  for (NSString *line in captured) {
+    if ([line containsString:@"not followed"])
+      loggedRedirect = YES;
+    AssertTrue(![line containsString:marker],
+               [NSString stringWithFormat:@"A log line must not carry the mutator's error text: %@", line]);
+  }
+  AssertTrue(loggedRedirect, @"The redirect that is not followed should be logged");
+}
+
 // Returns a subclass of the probe delegate registered under the given runtime name, so a test can
 // present a delegate whose class name is exactly what a Swift module reports.
 static Class ProbeDelegateClassNamed(const char *name) {
@@ -3790,6 +3842,7 @@ int main(void) {
       ^{ TestRedirectUndoesASecretContainingCommas(); },
       ^{ TestRedirectWithoutRecordDropsApproovTokenAndTrace(); },
       ^{ TestRedirectThatFailsProcessingFailsWithTheApproovError(); },
+      ^{ TestRedirectAbortLogsNoMutatorErrorText(); },
       ^{ TestRedirectIsDecidedByTheRequestsMutator(); },
       ^{ TestUndoDropsTheMutatorRecord(); },
       ^{ TestRedirectTargetQueryIsNotLookedUp(); },

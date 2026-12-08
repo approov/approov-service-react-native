@@ -626,7 +626,8 @@ static NSString *_Nullable ApproovHeaderLookup(NSDictionary<NSString *, NSString
           // (sessions the interceptor wraps), follow the redirect to a request
           // it fails with the same error code and message as a first request,
           // so the app can tell an Approov failure from a cancellation.
-          ApproovLogE(@"redirect to %@ not followed: %@", [ApproovService loggableURL:clean.URL], failure);
+          // the failure text is not logged, as a custom mutator's error can quote a header value
+          ApproovLogE(@"redirect to %@ not followed", [ApproovService loggableURL:clean.URL]);
           if ([session.configuration.protocolClasses containsObject:[ApproovMockURLProtocol class]]) {
             completionHandler([ApproovMockURLProtocol mockRequestWithErrorCode:failureCode
                                                                        message:failure]);

@@ -322,7 +322,8 @@ public class ApproovInterceptor implements Interceptor {
             // the trace header is sent whenever the SDK provides a value, even an empty one, so
             // that the backend has evidence that Approov processing occurred
             String traceID = approovResults.getTraceID();
-            if ((traceIDHeader != null) && (traceID != null)) {
+            // a trace header name that is null or empty means no trace header
+            if ((traceIDHeader != null) && !traceIDHeader.isEmpty() && (traceID != null)) {
                 addedTraceIDHeader = traceIDHeader;
                 request = request.newBuilder().header(traceIDHeader, traceID).build();
             }

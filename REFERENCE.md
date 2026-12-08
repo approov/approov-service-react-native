@@ -166,7 +166,7 @@ Note that this also suppresses logging generated for domains that match a criter
 Apply this after initialization has completed: every successful `initialize()`, including the one `ApproovProvider` performs after its `onInit` callback, resets it to the default. With `ApproovProvider`, apply it in `onInitialized`. See [Configuration Is Reset By Initialization](ADVANCED.md#configuration-is-reset-by-initialization).
 
 ## setTokenHeader
-Sets the header that the Approov token is added on, as well as an optional prefix String (such as "`Bearer `"). Pass `null` or an empty string if you do not wish to have a prefix. By default the token is provided on `Approov-Token` with no prefix.
+Sets the header that the Approov token is added on, as well as an optional prefix String (such as "`Bearer `"). Pass `null` or an empty string if you do not wish to have a prefix. By default the token is provided on `Approov-Token` with no prefix. The header name must not be empty: a `null` or empty name is ignored, and the current token header stays.
 
 ```Javascript
 ApproovService.setTokenHeader(header: string, prefix: string | null);
@@ -175,7 +175,7 @@ ApproovService.setTokenHeader(header: string, prefix: string | null);
 Apply this after initialization has completed: every successful `initialize()`, including the one `ApproovProvider` performs after its `onInit` callback, resets it to the default (or to the value from the bundled `approov.props` / `approov.plist`, if it sets one). With `ApproovProvider`, apply it in `onInitialized`. See [Configuration Is Reset By Initialization](ADVANCED.md#configuration-is-reset-by-initialization).
 
 ## setTraceIDHeader
-Sets a header to be used to include a trace ID in subsequent network requests. If a header is set, then a random identifier is added to the request headers when an Approov token is fetched natively, to uniquely identify the request for diagnostic purposes.
+Sets a header to be used to include a trace ID in subsequent network requests. If a header is set, then a random identifier is added to the request headers when an Approov token is fetched natively, to uniquely identify the request for diagnostic purposes. Pass `null` or an empty string to send no trace header.
 
 ```Javascript
 ApproovService.setTraceIDHeader(header: string);

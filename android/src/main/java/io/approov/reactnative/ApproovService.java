@@ -1612,6 +1612,13 @@ public class ApproovService extends ReactContextBaseJavaModule {
      */
     @ReactMethod
     public synchronized void setTokenHeader(String header, String prefix) {
+        // a request must never go out without its token, so a header name that is null or empty is
+        // refused and the current one is kept
+        if ((header == null) || header.isEmpty()) {
+            log(LOG_WARN, TAG, "setTokenHeader ignored: the header name is empty, the token header stays "
+                    + approovTokenHeader);
+            return;
+        }
         log(LOG_DEBUG, TAG, "setTokenHeader " + header + ", " + prefix);
         approovTokenHeader = header;
         approovTokenPrefix = (prefix == null) ? APPROOV_TOKEN_PREFIX : prefix;

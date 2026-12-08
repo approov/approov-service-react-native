@@ -167,6 +167,48 @@ public class EmptyPinsRebuildTest {
     }
 
     @Test
+    public void pinsDeliveredLaterNotifyThePinChangeListeners() throws Exception {
+        ApproovPinningInterceptor pinning = new ApproovPinningInterceptor();
+        sdk.when(() -> Approov.getPins("public-key-sha256")).thenReturn(Collections.emptyMap());
+        pinning.intercept(chain());
+        verify(service, never()).notifyPinChangeListeners();
+        sdk.when(() -> Approov.getPins("public-key-sha256")).thenReturn(pinsFor(served));
+        pinning.intercept(chain());
+        verify(service, times(1)).notifyPinChangeListeners();
+        pinning.intercept(chain());
+        verify(service, times(1)).notifyPinChangeListeners();
+    }
+
+    @Test
+    public void aFailedPinReadIsLoggedAsAnErrorOnceUntilAReadSucceeds() throws Exception {
+        Field level = ApproovService.class.getDeclaredField("currentLogLevel");
+        level.setAccessible(true);
+        Object previousLevel = level.get(null);
+        level.set(null, ApproovService.LOG_DEBUG);
+        try (MockedStatic<Log> log = mockStatic(Log.class)) {
+            ApproovPinningInterceptor pinning = new ApproovPinningInterceptor();
+            sdk.when(() -> Approov.getPins("public-key-sha256")).thenThrow(new IllegalStateException("sdk failure"));
+            pinning.intercept(chain());
+            pinning.intercept(chain());
+            pinning.intercept(chain());
+            log.verify(() -> Log.e(eq("ApproovService"), argThat((String msg) -> msg.contains("pins could not be read"))),
+                    times(1));
+            log.verify(() -> Log.d(eq("ApproovService"), argThat((String msg) -> msg.contains("pins could not be read"))),
+                    times(2));
+
+            // a read that succeeds, with no pins yet, resets it, so the next failure is an error again
+            sdk.when(() -> Approov.getPins("public-key-sha256")).thenReturn(Collections.emptyMap());
+            pinning.intercept(chain());
+            sdk.when(() -> Approov.getPins("public-key-sha256")).thenThrow(new IllegalStateException("sdk failure"));
+            pinning.intercept(chain());
+            log.verify(() -> Log.e(eq("ApproovService"), argThat((String msg) -> msg.contains("pins could not be read"))),
+                    times(2));
+        } finally {
+            level.set(null, previousLevel);
+        }
+    }
+
+    @Test
     public void pinsThatCannotBeReadRelyOnOsTrust() throws Exception {
         IllegalStateException cause = new IllegalStateException("sdk failure");
         sdk.when(() -> Approov.getPins("public-key-sha256")).thenThrow(cause);

@@ -22,6 +22,7 @@
 package io.approov.reactnative;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import okhttp3.CertificatePinner;
 import okhttp3.Connection;
@@ -40,6 +41,10 @@ import okhttp3.Response;
  */
 public final class ApproovPinningInterceptor implements Interceptor {
     private static final String TAG = "ApproovService";
+
+    // set after a failed pin read has been logged as an error, and cleared by a read that succeeds, so
+    // that a run of failed reads logs one error and then debug lines
+    private final AtomicBoolean pinReadFailureReported = new AtomicBoolean(false);
 
     // Share immutable pins across clients, but do not cache handshake approvals. Each HTTPS
     // exchange validates its hostname and certificate chain against the current pin set.
@@ -66,7 +71,9 @@ public final class ApproovPinningInterceptor implements Interceptor {
      * has been fetched for the installation, and that fetch may be a direct method that never reports
      * the configuration change to a request, so an empty pin set is built again before each
      * connection check until it has pins. If the SDK cannot give the pins, the connection relies on
-     * OS trust, as a host with no pins does, and one error names the host and the cause, never a pin.
+     * OS trust, as a host with no pins does. The first failed read logs an error naming the host and
+     * the cause, never a pin, and later ones log at debug level until a read succeeds. New pins are
+     * reported to the pin change listeners.
      *
      * @param host the host of the connection, for the log
      * @return the pins to check the connection against
@@ -80,17 +87,25 @@ public final class ApproovPinningInterceptor implements Interceptor {
         try {
             built = ApproovCertificatePinner.build(true);
         } catch (RuntimeException e) {
-            ApproovService.log(ApproovService.LOG_ERROR, TAG, "Approov pins could not be read for " + host
+            int level = pinReadFailureReported.compareAndSet(false, true) ? ApproovService.LOG_ERROR
+                    : ApproovService.LOG_DEBUG;
+            ApproovService.log(level, TAG, "Approov pins could not be read for " + host
                     + ", relying on OS trust: " + e.getClass().getName());
             return certificatePinner;
         }
+        pinReadFailureReported.set(false);
         if (!built.getPins().isEmpty()) {
             // the service monitor orders this with the other rebuilds, and pins are only ever added to
             // an empty set here, so a rebuild made meanwhile wins
+            boolean installed = false;
             synchronized (service) {
-                if (certificatePinner.getPins().isEmpty() && service.isApproovEnabled())
+                if (certificatePinner.getPins().isEmpty() && service.isApproovEnabled()) {
                     certificatePinner = built;
+                    installed = true;
+                }
             }
+            if (installed)
+                service.notifyPinChangeListeners();
         }
         return certificatePinner;
     }

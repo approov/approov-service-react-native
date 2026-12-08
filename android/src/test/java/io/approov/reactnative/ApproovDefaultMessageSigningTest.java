@@ -394,6 +394,26 @@ public class ApproovDefaultMessageSigningTest {
     }
 
     @Test
+    public void aTokenHeaderThatIsAlsoAnOptionalHeaderIsCoveredOnce() throws Exception {
+        changes.setTokenHeaderKey("Authorization");
+        Request request = new Request.Builder()
+            .url("https://api.example.com/reply")
+            .header("Authorization", "Bearer jwt-token")
+            .header("Approov-TraceID", "trace-123")
+            .build();
+
+        String actualMessage = captureSignatureBase(request);
+
+        signer.clearRecordedMessages();
+        signer.setInstallSignatureBase64(derEncodedInstallSignature());
+        Request signed = signer.processedRequest(request, changes);
+
+        assertEquals(actualMessage, 1, countOccurrences(actualMessage, "\n\"authorization\": "));
+        assertEquals(signed.header("Signature-Input"), 1,
+            countOccurrences(signed.header("Signature-Input"), "\"authorization\""));
+    }
+
+    @Test
     public void unsupportedSigningAlgorithmFailsClosed() throws Exception {
         Request request = unsignedRequestFixture();
         signer.setDefaultFactory(new UnsupportedAlgorithmFactory());

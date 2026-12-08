@@ -254,19 +254,20 @@ public class SignatureParameters implements Cloneable {
 	 */
 	public SignatureParameters addComponentIdentifier(String identifier) {
 		if (!identifier.startsWith("@")) {
-			componentIdentifiers.add(StringItem.valueOf(identifier.toLowerCase(Locale.US)));
-		} else {
-			componentIdentifiers.add(StringItem.valueOf(identifier));
+			return addComponentIdentifier(StringItem.valueOf(identifier.toLowerCase(Locale.US)));
 		}
-		return this;
+		return addComponentIdentifier(StringItem.valueOf(identifier));
 	}
 
 	/**
 	 * Add a component with optional parameters. Field components are assumed to be
-	 * already set to lowercase.
+	 * already set to lowercase. A component that is already covered with the same parameters is not
+	 * added again, because RFC 9421 section 2 lets a component appear only once.
 	 */
 	public SignatureParameters addComponentIdentifier(StringItem identifier) {
-		componentIdentifiers.add(identifier);
+		if (!containsComponentIdentifier(identifier)) {
+			componentIdentifiers.add(identifier);
+		}
 		return this;
 	}
 
@@ -285,8 +286,8 @@ public class SignatureParameters implements Cloneable {
 		String value = identifier.get();
 		Parameters params = identifier.getParams();
 		for (StringItem item : componentIdentifiers) {
-			if (value.equals(identifier.get())
-				&& params.equals(identifier.getParams())) {
+			if (value.equals(item.get())
+				&& params.equals(item.getParams())) {
 				return true;
 			}
 		}

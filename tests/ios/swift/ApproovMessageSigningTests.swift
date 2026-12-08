@@ -1327,6 +1327,26 @@ private func testMalformedInstallSignatureIsLeftOut() throws {
                    "A malformed install signature \(bytes) should be left out of a combined signature")
     }
 }
+private func testATokenHeaderThatIsAlsoAnOptionalHeaderIsCoveredOnce() throws {
+    ApproovServiceStubState.reset()
+    ApproovServiceStubState.installSignatureBase64 = derSignatureBase64()
+    let changes = ApproovRequestMutations()
+    changes.setTokenHeaderKey("Authorization")
+    changes.setTraceIDHeaderKey("Approov-TraceID")
+    var request = URLRequest(url: URL(string: "https://api.example.com/reply")!)
+    request.setValue("Bearer jwt-token", forHTTPHeaderField: "Authorization")
+    request.setValue("trace-123", forHTTPHeaderField: "Approov-TraceID")
+
+    let signed = try defaultSigner().handleInterceptorProcessedRequest(request, changes: changes)
+
+    let base = ApproovServiceStubState.lastInstallMessage ?? ""
+    assertEqual("1", String(base.components(separatedBy: "\n\"authorization\": ").count - 1),
+                "The signature base must cover authorization once: \(base)")
+    let input = signed.value(forHTTPHeaderField: "Signature-Input") ?? ""
+    assertEqual("1", String(input.components(separatedBy: "\"authorization\"").count - 1),
+                "Signature-Input must list authorization once: \(input)")
+}
+
 
 @main
 struct ApproovMessageSigningTestsRunner {
@@ -1367,6 +1387,7 @@ struct ApproovMessageSigningTestsRunner {
             try testBothMissingLogsAnErrorOnceThenDebugAndSendsUnsigned()
             try testResetRestoresTheFirstTimeBehaviour()
             try testMalformedInstallSignatureIsLeftOut()
+            try testATokenHeaderThatIsAlsoAnOptionalHeaderIsCoveredOnce()
         } catch {
             fail("Unexpected Swift message-signing test error: \(error)")
         }

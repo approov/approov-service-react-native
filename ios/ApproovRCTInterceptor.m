@@ -180,6 +180,12 @@ static const NSUInteger kApproovSessionMetadataBudgetBytes = 1024 * 1024;
 
 // MARK: - ApproovRCTInterceptor Implementation
 
+// Gets the value of a header for the log, or nil if the header name is nil or empty, as it is when the
+// app turned the trace header off. NSURLRequest crashes on a nil name.
+static NSString *ApproovHeaderValue(NSURLRequest *request, NSString *name) {
+  return (name.length == 0) ? nil : [request valueForHTTPHeaderField:name];
+}
+
 @implementation ApproovRCTInterceptor {
   // Track all pinned sessions with metadata
   NSMapTable<NSURLSession *, SessionMetadata *> *_pinnedSessions;
@@ -708,7 +714,7 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
 
   NSString *tokenHeader = [ApproovService sharedTokenHeader];
   NSString *traceIDHeader = [ApproovService sharedTraceIDHeader];
-  NSString *tokenBefore = [request valueForHTTPHeaderField:tokenHeader];
+  NSString *tokenBefore = ApproovHeaderValue(request, tokenHeader);
   ApproovService *service = self.approovService ?: [ApproovService sharedService];
 
   if (service == nil) {
@@ -729,9 +735,9 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
   ApproovInterceptorResult *result =
       [service interceptRequest:request];
   NSString *tokenAfterIntercept =
-      [result.request valueForHTTPHeaderField:tokenHeader];
+      ApproovHeaderValue(result.request, tokenHeader);
   NSString *traceAfterIntercept =
-      [result.request valueForHTTPHeaderField:traceIDHeader];
+      ApproovHeaderValue(result.request, traceIDHeader);
 
   NSMutableURLRequest *finalRequest = nil;
   if (result.action == ApproovInterceptorActionProceed) {
@@ -758,10 +764,10 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
   }
 
   NSString *tokenAfterMutator =
-      finalRequest ? [finalRequest valueForHTTPHeaderField:tokenHeader]
+      finalRequest ? ApproovHeaderValue(finalRequest, tokenHeader)
                    : tokenAfterIntercept;
   NSString *traceAfterMutator =
-      finalRequest ? [finalRequest valueForHTTPHeaderField:traceIDHeader]
+      finalRequest ? ApproovHeaderValue(finalRequest, traceIDHeader)
                    : traceAfterIntercept;
 
   // the result message is not logged, as it can be a custom mutator's error text

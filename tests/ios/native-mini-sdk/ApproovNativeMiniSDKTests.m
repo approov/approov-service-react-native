@@ -2389,6 +2389,45 @@ static void TestRedirectThatFailsProcessingFailsWithTheApproovError(void) {
   [session invalidateAndCancel];
 }
 
+// Sends a GET to the protected echo through a session whose delegate the interceptor wraps, so the
+// request goes through the swizzled task path, and returns the echoed JSON (nil if the task failed).
+static NSDictionary *InterceptedSessionReply(NSString *url) {
+  ApproovPartialRedirectProbeDelegate *caller = [ApproovPartialRedirectProbeDelegate new];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:caller
+                                                   delegateQueue:nil];
+  [[session dataTaskWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:url]]] resume];
+  BOOL completed = dispatch_semaphore_wait(caller.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC))) == 0;
+  [session invalidateAndCancel];
+  if (!completed || caller.error != nil)
+    return nil;
+  return [NSJSONSerialization JSONObjectWithData:caller.data options:0 error:nil];
+}
+
+// A trace header name that is nil or empty means no trace header: a request through an intercepted session
+// is sent with its token and no trace header, and the app does not crash. A token header name that is nil
+// or empty is refused, and the current one is kept, so a request never goes out without its token.
+static void TestEmptyOrNilHeaderNamesKeepRequestsWorking(void) {
+  for (NSString *name in @[ @"<nil>", @"" ]) {
+    ApproovService *service = RedirectTestService();
+    [service setTraceIDHeader:([name isEqualToString:@"<nil>"] ? nil : name)];
+    NSDictionary *reply = InterceptedSessionReply(TargetURL());
+    NSString *context = [NSString stringWithFormat:@"trace header name %@", name];
+    AssertNotNil(reply, [context stringByAppendingString:@": the request should complete"]);
+    AssertNotNil(HeaderValue(reply, @"Approov-Token"), [context stringByAppendingString:@": the token should be sent"]);
+    AssertNil(HeaderValue(reply, @"Approov-TraceID"), [context stringByAppendingString:@": no trace header should be sent"]);
+  }
+  for (NSString *name in @[ @"<nil>", @"" ]) {
+    ApproovService *service = RedirectTestService();
+    [service setTokenHeader:([name isEqualToString:@"<nil>"] ? nil : name) prefix:nil];
+    NSDictionary *reply = InterceptedSessionReply(TargetURL());
+    NSString *context = [NSString stringWithFormat:@"token header name %@", name];
+    AssertNotNil(reply, [context stringByAppendingString:@": the request should complete"]);
+    AssertNotNil(HeaderValue(reply, @"Approov-Token"),
+                 [context stringByAppendingString:@": the name should be refused and Approov-Token kept"]);
+  }
+}
+
 // A redirect follow-up that a custom mutator aborts fails with the mutator's error for the app, but the
 // redirect log line never carries the mutator's error text, which can quote a header value.
 static void TestRedirectAbortLogsNoMutatorErrorText(void) {
@@ -3843,6 +3882,7 @@ int main(void) {
       ^{ TestRedirectWithoutRecordDropsApproovTokenAndTrace(); },
       ^{ TestRedirectThatFailsProcessingFailsWithTheApproovError(); },
       ^{ TestRedirectAbortLogsNoMutatorErrorText(); },
+      ^{ TestEmptyOrNilHeaderNamesKeepRequestsWorking(); },
       ^{ TestRedirectIsDecidedByTheRequestsMutator(); },
       ^{ TestUndoDropsTheMutatorRecord(); },
       ^{ TestRedirectTargetQueryIsNotLookedUp(); },

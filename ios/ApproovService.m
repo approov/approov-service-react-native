@@ -765,6 +765,13 @@ RCT_EXPORT_METHOD(setLogLevel : (NSInteger)level) {
  */
 RCT_EXPORT_METHOD(setTokenHeader : (NSString *)header prefix : (NSString *)
                       prefix) {
+  // a request must never go out without its token, so a header name that is nil
+  // or empty is refused and the current one is kept
+  if (header.length == 0) {
+    ApproovLogW(@"setTokenHeader ignored: the header name is empty, the token header stays %@",
+                [ApproovService sharedTokenHeader]);
+    return;
+  }
   @synchronized(configLock) {
     approovTokenHeader = header;
   }

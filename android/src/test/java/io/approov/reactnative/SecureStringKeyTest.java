@@ -1,8 +1,6 @@
 package io.approov.reactnative;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -24,15 +22,14 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 /**
- * A substitution value that cannot be a secure string key (empty, longer than 64 bytes, or holding
- * a character other than A-Z a-z 0-9 . _ ~ -) is not looked up and is sent exactly as the app
- * wrote it, under both standard mutators. One debug line names the header or query parameter, never
- * the value. A valid key is still substituted. Runs without the mini-SDK.
+ * The package does not check a substitution value: every placeholder value goes to the SDK. If
+ * the SDK refuses the value as a key (it throws), the value is sent exactly as the app wrote it,
+ * under both standard mutators, and one debug line names the header or query parameter and the
+ * exception type, never the value. A valid key is still substituted. Runs without the mini-SDK.
  */
 public class SecureStringKeyTest {
     private static final String TAG = "ApproovService";
-    private static final String LONG_KEY = new String(new char[65]).replace('\0', 'k');
-    private static final String NOT_A_KEY = "not a key+/=";
+    private static final String LONG_VALUE = new String(new char[65]).replace('\0', 'k');
 
     private InterceptorFixture fixture;
     private MockedStatic<Log> log;
@@ -49,7 +46,6 @@ public class SecureStringKeyTest {
         fixture = new InterceptorFixture();
         fixture.addSubstitutionHeader("Authorization", "Bearer ");
         fixture.addSubstitutionQueryParam("key");
-        fixture.secureStringStatus(Approov.TokenFetchStatus.SUCCESS);
         log = mockStatic(Log.class);
     }
 
@@ -60,65 +56,58 @@ public class SecureStringKeyTest {
         setLogLevel(ApproovService.LOG_INFO);
     }
 
-    // sends a header and a query value that are not keys and checks both go out unchanged, unfetched
-    private void assertLeftAsWritten(String headerValue, String queryValue) throws Exception {
-        Request request = InterceptorFixture.get("https://api.example.com/data?key=" + queryValue, "Authorization",
-                "Bearer " + headerValue);
-        Request sent = fixture.send(request);
-        assertEquals(request.header("Authorization"), sent.header("Authorization"));
-        assertEquals(request.url().toString(), sent.url().toString());
-        fixture.sdk.verify(() -> Approov.fetchSecureStringAndWait(anyString(), any()), never());
+    // the SDK refuses every key, as it does for an empty key or one over 64 characters
+    private void sdkRefusesKeys() {
+        fixture.sdk.when(() -> Approov.fetchSecureStringAndWait(anyString(), any()))
+                .thenThrow(new IllegalArgumentException("refused"));
     }
 
     @Test
-    public void valuesThatAreNotKeysAreLeftAsWrittenUnderBothStandardMutators() throws Exception {
+    public void aValueTheSdkRefusesIsLeftAsWrittenUnderBothStandardMutators() throws Exception {
+        sdkRefusesKeys();
         for (ApproovServiceMutator mutator : new ApproovServiceMutator[] { ApproovServiceMutator.DEFAULT,
                 ApproovServiceMutator.ALWAYS_PROCEED }) {
             ApproovService.setServiceMutator(mutator);
-            assertLeftAsWritten(LONG_KEY, LONG_KEY);
-            assertLeftAsWritten("eyJhbGci.eyJzdWIi.c2ln=", "a%20b");
+            Request request = InterceptorFixture.get("https://api.example.com/data?key=" + LONG_VALUE,
+                    "Authorization", "Bearer " + LONG_VALUE);
+            Request sent = fixture.send(request);
+            assertEquals(request.header("Authorization"), sent.header("Authorization"));
+            assertEquals(request.url().toString(), sent.url().toString());
         }
     }
 
     @Test
-    public void aValueThatIsNotAKeyLogsTheNameAndNotTheValue() throws Exception {
-        assertLeftAsWritten(NOT_A_KEY.replace(" ", "_"), LONG_KEY);
+    public void aValueTheSdkRefusesLogsTheNameAndNotTheValue() throws Exception {
+        sdkRefusesKeys();
+        fixture.send(InterceptorFixture.get("https://api.example.com/data?key=" + LONG_VALUE, "Authorization",
+                "Bearer " + LONG_VALUE));
         log.verify(() -> Log.d(eq(TAG), argThat((String msg) -> msg.equals(
-                "secure string not substituted in query parameter key: value is not a secure string key, "
-                        + "placeholder left"))));
+                "secure string not substituted in header Authorization: key refused by the SDK "
+                        + "(java.lang.IllegalArgumentException), placeholder left"))));
         log.verify(() -> Log.d(eq(TAG), argThat((String msg) -> msg.equals(
-                "secure string not substituted in header Authorization: value is not a secure string key, "
-                        + "placeholder left"))));
-        log.verify(() -> Log.d(eq(TAG), argThat((String msg) -> msg.contains("not a secure string key")
-                && msg.contains(LONG_KEY))), never());
+                "secure string not substituted in query parameter key: key refused by the SDK "
+                        + "(java.lang.IllegalArgumentException), placeholder left"))));
+        log.verify(() -> Log.d(eq(TAG), argThat((String msg) -> msg.contains("refused by the SDK")
+                && (msg.contains(LONG_VALUE) || msg.contains("refused)")))), never());
     }
 
     @Test
-    public void anEmptyValueIsLeftAsWritten() throws Exception {
-        Request request = InterceptorFixture.get("https://api.example.com/data?key=", "Authorization", "Bearer ");
-        Request sent = fixture.send(request);
+    public void everyValueGoesToTheSdk() throws Exception {
+        fixture.secureStringStatus(Approov.TokenFetchStatus.SUCCESS);
+        for (String value : new String[] { LONG_VALUE, "api:prod", "pay/key" }) {
+            Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/data", "Authorization",
+                    "Bearer " + value));
+            fixture.sdk.verify(() -> Approov.fetchSecureStringAndWait(eq(value), any()));
+            assertEquals("Bearer live-secret", sent.header("Authorization"));
+        }
+    }
+
+    @Test
+    public void anEmptyValueIsNotAPlaceholder() throws Exception {
+        fixture.secureStringStatus(Approov.TokenFetchStatus.SUCCESS);
+        Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/data?key=", "Authorization",
+                "Bearer "));
         assertEquals("Bearer", sent.header("Authorization"));
-        assertEquals(request.url().toString(), sent.url().toString());
         fixture.sdk.verify(() -> Approov.fetchSecureStringAndWait(anyString(), any()), never());
-    }
-
-    @Test
-    public void aValidKeyIsStillSubstituted() throws Exception {
-        String key = "Az09._~-" + new String(new char[56]).replace('\0', 'k');
-        Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/data?key=" + key,
-                "Authorization", "Bearer " + key));
-        assertEquals("Bearer live-secret", sent.header("Authorization"));
-        assertEquals("live-secret", sent.url().queryParameter("key"));
-    }
-
-    @Test
-    public void theKeyRuleMatchesTheSdk() {
-        assertTrue(ApproovInterceptor.isSecureStringKey("Az09._~-"));
-        assertTrue(ApproovInterceptor.isSecureStringKey(new String(new char[64]).replace('\0', 'k')));
-        assertFalse(ApproovInterceptor.isSecureStringKey(""));
-        assertFalse(ApproovInterceptor.isSecureStringKey(LONG_KEY));
-        assertFalse(ApproovInterceptor.isSecureStringKey("a b"));
-        assertFalse(ApproovInterceptor.isSecureStringKey("a%20b"));
-        assertFalse(ApproovInterceptor.isSecureStringKey("kéy"));
     }
 }

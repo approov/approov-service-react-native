@@ -1,5 +1,6 @@
 package io.approov.reactnative;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -148,13 +149,11 @@ public class RuntimeFailureTest {
     }
 
     @Test
-    public void aRuntimeExceptionFromTheSdkFailsOnlyTheRequest() {
+    public void aKeyTheSdkRefusesLeavesTheValueAndTheRequestProceeds() throws Exception {
         RuntimeException thrown = new IllegalArgumentException("key too long");
         fixture.sdk.when(() -> Approov.fetchSecureStringAndWait(anyString(), any())).thenThrow(thrown);
-        IOException failure = assertThrows(IOException.class,
-                () -> fixture.send(InterceptorFixture.get(URL, "Api-Key", "header-key")));
-        assertTrue(failure instanceof ApproovException);
-        assertSame(thrown, failure.getCause());
+        assertEquals("header-key", fixture.send(InterceptorFixture.get(URL, "Api-Key", "header-key"))
+                .header("Api-Key"));
     }
 
     @Test

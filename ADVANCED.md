@@ -193,7 +193,7 @@ Approov credentials never follow a redirect to another origin. An origin is the 
 
 Headers added with `addSubstitutionHeader` and query parameters added with `addSubstitutionQueryParam` have their values replaced by secure strings, on a request to an Approov API domain over `https` only.
 
-* **Keys:** use only `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`, up to 64 bytes, so that a key works in a header and in a query.
+* **Keys:** the SDK accepts a key of 1 to 64 characters. We recommend only `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`, so that a key works in a header and in a query. A value that the SDK refuses as a key goes out as the app wrote it.
 * **Values in a header:** a value is substituted only if it is tab and printable ASCII, with no space or tab at either end. A receiver strips that whitespace, so such a value would arrive changed.
 * **Values in a query:** a value is substituted only if the URL carries it unchanged. A value with `&`, `#` or `;` is not used, as it would change the URL. Every occurrence of the parameter in the query is substituted. On iOS 16 and earlier, a value that a URL must percent-encode, such as one with a space, is not used either. Android and iOS 17 and later percent-encode it.
 * **`+` in a query:** it is sent as `+`, and a backend that decodes the query as a form reads it as a space.

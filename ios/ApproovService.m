@@ -1391,27 +1391,20 @@ static NSRegularExpression *ApproovQueryParamRegex(NSString *key) {
 }
 
 /**
- * Determines if a value can be a secure string key: 1 to 64 bytes in UTF-8, and
- * only the characters A-Z a-z 0-9 . _ ~ -. A value that cannot be a key is not
- * looked up, so a header or query parameter that carries some other value, such
- * as a token, stays as the app wrote it.
+ * Determines if a secure string fetch status leaves the value as the app wrote it:
+ * UNKNOWN_KEY (no secure string has the key) and BAD_KEY (the SDK refuses the
+ * value as a key). The package never checks a key itself, so a value such as a
+ * token that the SDK refuses goes out unchanged.
  *
- * @param value is the value after any required prefix
- * @return YES if the value can be a secure string key
+ * @param status is the secure string fetch status
+ * @return the reason for the log, or nil if the status is not one of these
  */
-static BOOL ApproovIsSecureStringKey(NSString *value) {
-  NSUInteger bytes = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-  if ((bytes == 0) || (bytes > 64))
-    return NO;
-  for (NSUInteger i = 0; i < value.length; i++) {
-    unichar c = [value characterAtIndex:i];
-    BOOL isKeyCharacter = ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) ||
-                          ((c >= '0') && (c <= '9')) || (c == '.') || (c == '_') || (c == '~') ||
-                          (c == '-');
-    if (!isKeyCharacter)
-      return NO;
-  }
-  return YES;
+static NSString *ApproovKeyLeftReason(ApproovTokenFetchStatus status) {
+  if (status == ApproovTokenFetchStatusUnknownKey)
+    return @"value is not a secure string key";
+  if (status == ApproovTokenFetchStatusBadKey)
+    return @"key refused by the SDK (BAD_KEY)";
+  return nil;
 }
 
 /**
@@ -1926,9 +1919,8 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   // fetches but these should be using cached results. A secure string that cannot
   // be fetched has its status name written in place of the placeholder, after any
   // required prefix, as evidence for the backend; UNKNOWN_KEY leaves the value as
-  // the app wrote it, since it is not a secure string key. A value that cannot be a
-  // secure string key is not looked up and stays as the app wrote it. A value is
-  // never logged.
+  // the app wrote it, since it is not a secure string key, and so does BAD_KEY, a
+  // value the SDK refuses as a key. A value is never logged.
   ApproovTokenFetchStatus tokenStatus = status;
   for (NSString *header in subsHeaders) {
     NSString *prefix = subsHeaders[header];
@@ -1937,11 +1929,6 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
         (([prefix length] == 0) || [value hasPrefix:prefix])) {
       // the request contains the header we want to replace
       NSString *key = [value substringFromIndex:prefix.length];
-      if (!ApproovIsSecureStringKey(key)) {
-        ApproovLogD(@"secure string not substituted in header %@: value is not a secure string key, "
-                    @"placeholder left", header);
-        continue;
-      }
       result = [Approov fetchSecureStringAndWait:key:nil];
       ApproovRecordLastARC(result);
       status = [result status];
@@ -1965,8 +1952,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
           [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, secureString]
                 forHTTPHeaderField:header];
         }
-      } else if ((status != ApproovTokenFetchStatusSuccess) &&
-                 (status != ApproovTokenFetchStatusUnknownKey)) {
+      } else if ((status != ApproovTokenFetchStatusSuccess) && (ApproovKeyLeftReason(status) == nil)) {
         ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@%@, "
                     @"status sent in its place", header, ApproovStatusName(status),
                     ApproovFetchDiagnostics(result));
@@ -1974,8 +1960,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
               forHTTPHeaderField:header];
       } else {
         ApproovLogD(@"secure string not substituted in header %@: %@, placeholder left", header,
-                    (status == ApproovTokenFetchStatusUnknownKey) ? @"value is not a secure string key"
-                                                                  : @"no secure string");
+                    ApproovKeyLeftReason(status) ?: @"no secure string");
       }
     }
   }
@@ -2021,14 +2006,6 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
       NSRange valueRange = [match rangeAtIndex:1];
       from = NSMaxRange(valueRange);
       NSString *matchText = [url substringWithRange:valueRange];
-      // the value is as the URL carries it, still percent-encoded, so a value
-      // holding '%' is not a secure string key either
-      if (!ApproovIsSecureStringKey(matchText)) {
-        ApproovLogD(@"secure string not substituted in query parameter %@: value is not a secure string "
-                    @"key, placeholder left", key);
-        occurrence++;
-        continue;
-      }
       result = [Approov fetchSecureStringAndWait:matchText:nil];
       ApproovRecordLastARC(result);
       status = [result status];
@@ -2054,8 +2031,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
           ApproovLogW(@"secure string not substituted in query parameter %@: value cannot be carried "
                       @"in the URL, placeholder left", key);
         }
-      } else if ((status != ApproovTokenFetchStatusSuccess) &&
-                 (status != ApproovTokenFetchStatusUnknownKey)) {
+      } else if ((status != ApproovTokenFetchStatusSuccess) && (ApproovKeyLeftReason(status) == nil)) {
         ApproovLogD(@"secure string not substituted in query parameter %@: secure string fetch "
                     @"status %@%@, status sent in its place", key, ApproovStatusName(status),
                     ApproovFetchDiagnostics(result));
@@ -2064,8 +2040,7 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
         from = valueRange.location + statusName.length;
       } else {
         ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key,
-                    (status == ApproovTokenFetchStatusUnknownKey) ? @"value is not a secure string key"
-                                                                  : @"no secure string");
+                    ApproovKeyLeftReason(status) ?: @"no secure string");
       }
       occurrence++;
     }

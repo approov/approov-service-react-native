@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.7.0] - 2026-12-02
+## [3.7.0] - 2026-12-08
 
 - **Breaking: Approov SDK 3.7.0 and iOS 12**: the package uses Approov SDK 3.7.0 on Android and iOS. The minimum iOS version is now 12.0.
 - **Breaking: Podfile line for the iOS SDK**: SDK 3.7.0 is not on the CocoaPods trunk. Add `pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'` to the app target in your Podfile. For an Expo app, use the config plugin in the [README](README.md#manifest--project-changes).

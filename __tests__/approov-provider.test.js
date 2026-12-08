@@ -46,14 +46,14 @@ describe('ApproovProvider', () => {
       TestRenderer.create(
         React.createElement(
           ApproovProvider,
-          { config: 'cfg', comment: 'reinit:test', onInit },
+          { config: 'cfg', comment: 'options:test', onInit },
           React.createElement(CaptureState)
         )
       );
     });
 
-    expect(order).toEqual(['onInit', 'initialize:cfg:reinit:test']);
-    expect(nativeService.initialize).toHaveBeenCalledWith('cfg', 'reinit:test');
+    expect(order).toEqual(['onInit', 'initialize:cfg:options:test']);
+    expect(nativeService.initialize).toHaveBeenCalledWith('cfg', 'options:test');
     expect(latestState).toEqual({
       approovReady: true,
       approovError: null,

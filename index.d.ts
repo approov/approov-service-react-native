@@ -4,8 +4,7 @@ export declare class ApproovService {
    *
    * The optional `comment` parameter is an advanced SDK option. Most apps
    * should omit it. It can be used to pass advanced native SDK comments,
-   * such as `reinit...` for supported runtime reinitialization flows or
-   * `options:...` for initialization-time options on the initial setup call.
+   * such as `options:...` for initialization-time options on the initial setup call.
   */
   static initialize(config: string, comment?: string | null): Promise<void>;
   /**
@@ -36,10 +35,6 @@ export declare class ApproovService {
    * not supported.
    */
   static fetchWithApproov(input: string | Request, init?: RequestInit): Promise<Response>;
-  /**
-   * @deprecated This function is a no-op and has no effect.
-   */
-  static setProceedOnNetworkFail(): void;
   static setUseApproovStatusIfNoToken(shouldUse: boolean): void;
   static setSessionMetadataCollectionEnabled(enabled: boolean): void;
   static getSessionMetadataCollectionEnabled(): Promise<boolean>;
@@ -77,13 +72,15 @@ export declare class ApproovService {
    * Pass a proceed bitmask assembled from `ApproovService.ReturnDecision` bits
    * (or an `ApproovService.MutatorPreset` value) to control which failure
    * statuses proceed rather than block. Pass `ApproovService.MutatorPreset.DEFAULT`
-   * to restore the built-in message-signing default.
+   * to restore the built-in default mutator, which does not sign requests.
    *
    * The optional `options.sign` flag defaults to `true` (HTTP Message Sign the
    * processed request). Pass `{ sign: false }` to proceed per the mask but send
-   * the request unsigned. `sign` is ignored for `MutatorPreset.DEFAULT`.
+   * the request unsigned. `options.signature` selects `'install'` (the default),
+   * `'account'`, or `'both'` (the install and the account signature).
+   * `sign` and `signature` are ignored for `MutatorPreset.DEFAULT`.
    */
-  static setServiceMutatorType(mask: number, options?: { sign?: boolean; signature?: 'install' | 'account' }): Promise<void>;
+  static setServiceMutatorType(mask: number, options?: { sign?: boolean; signature?: 'install' | 'account' | 'both' }): Promise<void>;
   /**
    * Maskable FAILURE statuses. Bit values match the native PolicyMutator.BIT_*
    * constants. SUCCESS/UNKNOWN_URL/UNPROTECTED_URL always proceed and are not
@@ -113,7 +110,7 @@ export declare class ApproovService {
   }
   static setSuppressLoggingUnknownURL(): void;
   static setTokenHeader(header: string, prefix: string | null): void;
-  static setTraceIDHeader(header: string): void;
+  static setTraceIDHeader(header: string | null): void;
   static getTraceIDHeader(): Promise<String>;
   static setBindingHeader(header: string): void;
   static addSubstitutionHeader(header: string, requiredPrefix: string): void;
@@ -124,16 +121,24 @@ export declare class ApproovService {
 
   static addExclusionURLRegex(urlRegex: string): void;
   static removeExclusionURLRegex(urlRegex: string): void;
-  static prefetch(): void;
+  /** @deprecated precheck is obsolete. It does nothing and will be removed in a future major version. */
   static precheck(): Promise<void>;
   static getDeviceID(): Promise<String>;
   static setDataHashInToken(data: string): Promise<void>;
   static setDevKey(devKey: string): Promise<void>;
   static fetchToken(url: string): Promise<String>;
+  static getAccountMessageSignature(message: string): Promise<String>;
+  /** @deprecated use getAccountMessageSignature, which returns the same account signature. */
   static getMessageSignature(message: string): Promise<String>;
   static fetchSecureString(key: string, newDef: string): Promise<String>;
   static fetchCustomJWT(payload: string): Promise<String>;
   static getLastARC(): Promise<String>;
+  /**
+   * Returns the current time in milliseconds since the epoch, corrected to the
+   * Approov servers' clock. If the server time is not available, it returns the
+   * device clock. Rejects before initialization and when Approov is not enabled.
+   */
+  static getServerAdjustedCurrentTimeMS(): Promise<number>;
   static setInstallAttrsInToken(attrs: string): Promise<void>;
   static getPinningDiagnostics(): Promise<{
     // Android specific

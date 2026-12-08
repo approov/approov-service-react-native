@@ -98,15 +98,31 @@ static id configLock = nil;
 // keeps track of whether Approov is initialized
 static BOOL isInitialized = NO;
 
+// lock guarding lastARC
+static id lastARCLock = nil;
+
+// the ARC of the most recent token, secure string or custom JWT fetch made by this
+// layer, for a request or by a direct method, or an empty string if there is none
+static NSString *lastARC = @"";
+
+/**
+ * Records the ARC of a fetch result as the most recent one. An empty or missing ARC
+ * clears the previous value, as the ARC belongs to the last fetch.
+ *
+ * @param result is the fetch result
+ */
+static void ApproovRecordLastARC(ApproovTokenFetchResult *result) {
+  NSString *arc = result.ARC ?: @"";
+  @synchronized(lastARCLock) {
+    lastARC = [arc copy];
+  }
+}
+
 // the current shared ApproovService instance
 static ApproovService *sharedApproovService = nil;
 
 // original config string used during initialization
 static NSString *initialConfigString = nil;
-
-// keeps track of whether a prefetch request has been made prior to
-// initialization
-static BOOL pendingPrefetch = NO;
 
 static BOOL ApproovIsEnabled(void) {
   // Read under initializerLock so the request path never observes a torn/partial
@@ -116,9 +132,6 @@ static BOOL ApproovIsEnabled(void) {
            [initialConfigString length] != 0;
   }
 }
-
-// proceedOnNetworkFail has been removed; network failure handling is now
-// controlled entirely via ApproovServiceMutator
 
 // YES if the status should be used as the token header value if the token is
 // empty
@@ -202,6 +215,7 @@ static NSMutableSet<NSString *> *exclusionURLRegexs = nil;
   if (self == [ApproovService class]) {
     initializerLock = [NSObject new];
     configLock = [NSObject new];
+    lastARCLock = [NSObject new];
   }
 }
 
@@ -262,12 +276,6 @@ static NSMutableSet<NSString *> *exclusionURLRegexs = nil;
 
       // get the Approov properties
       ApproovProps *props = [ApproovProps sharedProps];
-
-      // perform a prefetch if required
-      NSString *prefetch = [props valueForKey:@"init.prefetch"];
-      if ((prefetch != nil) && [prefetch boolValue]) {
-        [self prefetch];
-      }
 
       // set any token header and prefix
       NSString *tokenHeader = [props valueForKey:@"token.name"];
@@ -441,6 +449,9 @@ RCT_EXPORT_METHOD(initialize : (NSString *)config
                    "ApproovServiceMutatorBridge) after initialize if a custom policy is "
                    "still required");
     [[ApproovServiceMutatorBridge shared] resetToDefault];
+    @synchronized(lastARCLock) {
+      lastARC = @"";
+    }
     initialConfigString = config;
     isInitialized = YES;
     if (ApproovIsEnabled()) {
@@ -448,10 +459,6 @@ RCT_EXPORT_METHOD(initialize : (NSString *)config
       ApproovLogI(@"initialized on deviceID %@", [Approov getDeviceID]);
     } else {
       ApproovLogI(@"initialized without Approov SDK");
-    }
-    if (pendingPrefetch) {
-      [self prefetch];
-      pendingPrefetch = NO;
     }
     resolve(nil);
   }
@@ -480,7 +487,8 @@ RCT_EXPORT_METHOD(isApproovEnabled : (RCTPromiseResolveBlock)resolve
  *
  * @param mask     the proceed bitmask, or -1 to restore the default mutator
  * @param sign     whether the processed request should be message signed
- * @param signatureMode  @"account" for the account signature, otherwise install
+ * @param signatureMode  @"account" for the account signature, @"both" for the
+ *                       install and the account signature, otherwise install
  * @param resolve  called on success
  * @param reject   called on failure
  */
@@ -529,12 +537,15 @@ RCT_EXPORT_METHOD(setServiceMutatorType : (double)mask
       [[ApproovServiceMutatorBridge shared] resetToDefault];
       ApproovLogI(@"setServiceMutatorType: restored default mutator");
     } else {
-      BOOL useAccount = [@"account" isEqualToString:signatureMode];
+      NSString *mode = @"install";
+      if ([@"account" isEqualToString:signatureMode] || [@"both" isEqualToString:signatureMode]) {
+        mode = signatureMode;
+      }
       [[ApproovServiceMutatorBridge shared] setPolicyMutator:(int32_t)maskValue
                                                         sign:sign
-                                          useAccountSigning:useAccount];
+                                               signatureMode:mode];
       ApproovLogI(@"setServiceMutatorType: mask=%ld sign=%@ mode=%@", (long)maskValue,
-                  sign ? @"YES" : @"NO", useAccount ? @"account" : @"install");
+                  sign ? @"YES" : @"NO", mode);
     }
     resolve(nil);
   } @catch (NSException *exception) {
@@ -543,7 +554,48 @@ RCT_EXPORT_METHOD(setServiceMutatorType : (double)mask
 }
 
 /**
- * Gets the last ARC (Attestation Response Code) code.
+ * Gets the current time adjusted to the Approov servers' clock, in milliseconds
+ * since the epoch. Message signatures take their created and expires times from
+ * it. If the Approov SDK gives no time, the result is the device clock.
+ *
+ * @param resolve is used if the operation resolved without error (returns
+ * NSNumber)
+ * @param reject is used if Approov is not initialized or is disabled
+ */
+RCT_EXPORT_METHOD(getServerAdjustedCurrentTimeMS : (RCTPromiseResolveBlock)
+                      resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  if (!isInitialized) {
+    NSError *error =
+        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
+                                   code:0
+                               userInfo:[self errorUserInfo:NO]];
+    reject(@"getServerAdjustedCurrentTimeMS", @"Approov is not initialized",
+           error);
+    return;
+  }
+  if (!ApproovIsEnabled()) {
+    NSError *error =
+        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
+                                   code:0
+                               userInfo:[self errorUserInfo:NO]];
+    reject(@"getServerAdjustedCurrentTimeMS", @"Approov is disabled", error);
+    return;
+  }
+  int64_t time = [Approov getServerAdjustedCurrentTimeMS];
+  if (time <= 0) {
+    // use the device clock if the SDK gives no time
+    time = (int64_t)([[NSDate date] timeIntervalSince1970] * 1000);
+  }
+  resolve(@(time));
+}
+
+/**
+ * Gets the Attestation Response Code (ARC) of the most recent token, secure
+ * string or custom JWT fetch made by this layer, for a request or by a direct
+ * method. It makes no fetch of its own, so it can be read after a rejected
+ * request. An empty string is returned if no fetch has been made since
+ * initialization, if the last fetch carried no ARC, or if ARC is not enabled for
+ * the account.
  *
  * @param resolve is used if the operation resolved without error (returns
  * NSString)
@@ -551,44 +603,11 @@ RCT_EXPORT_METHOD(setServiceMutatorType : (double)mask
  */
 RCT_EXPORT_METHOD(getLastARC : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
-  if (!isInitialized || !ApproovIsEnabled()) {
-    resolve(@"");
-    return;
+  NSString *arc;
+  @synchronized(lastARCLock) {
+    arc = lastARC;
   }
-
-  // Get the dynamic pins from Approov
-  NSDictionary<NSString *, NSArray<NSString *> *> *approovPins =
-      [Approov getPins:@"public-key-sha256"];
-  if (approovPins == nil || approovPins.count == 0) {
-    ApproovLogE(@"ApproovService: no host pinning information available");
-    resolve(@"");
-    return;
-  }
-  // The approovPins contains a map of hostnames to pin strings. Skip '*' and
-  // use another hostname if available.
-  NSString *hostname = nil;
-  for (NSString *key in approovPins.allKeys) {
-    if (![key isEqualToString:@"*"]) {
-      hostname = key;
-      break;
-    }
-  }
-  if (hostname != nil) {
-    NSString *fetchURL =
-        [hostname containsString:@"://"] ? hostname
-                                          : [@"https://" stringByAppendingString:hostname];
-    ApproovTokenFetchResult *result =
-        [Approov fetchApproovTokenAndWait:fetchURL];
-    // Check if a token was fetched successfully and return its arc code
-    if (result.token != nil && result.token.length > 0) {
-      if (result.ARC != nil) {
-        resolve(result.ARC);
-        return;
-      }
-    }
-  }
-  ApproovLogI(@"ApproovService: ARC code unavailable");
-  resolve(@"");
+  resolve(arc ?: @"");
 }
 
 /**
@@ -618,17 +637,6 @@ RCT_EXPORT_METHOD(setInstallAttrsInToken : (NSString *)attrs resolver : (
   } @catch (NSException *exception) {
     reject(@"setInstallAttrsInToken", exception.reason, nil);
   }
-}
-
-/**
- * @deprecated This method has no effect. Network failure handling is now
- * controlled entirely via ApproovServiceMutator. Custom behaviour for
- * NO_NETWORK, POOR_NETWORK and MITM_DETECTED can be implemented by overriding
- * handleInterceptorFetchTokenResult in a custom mutator.
- */
-RCT_EXPORT_METHOD(setProceedOnNetworkFail) {
-  ApproovLogW(@"setProceedOnNetworkFail: deprecated no-op - use "
-              @"ApproovServiceMutator instead");
 }
 
 /**
@@ -757,6 +765,13 @@ RCT_EXPORT_METHOD(setLogLevel : (NSInteger)level) {
  */
 RCT_EXPORT_METHOD(setTokenHeader : (NSString *)header prefix : (NSString *)
                       prefix) {
+  // a request must never go out without its token, so a header name that is nil
+  // or empty is refused and the current one is kept
+  if (header.length == 0) {
+    ApproovLogW(@"setTokenHeader ignored: the header name is empty, the token header stays %@",
+                [ApproovService sharedTokenHeader]);
+    return;
+  }
   @synchronized(configLock) {
     approovTokenHeader = header;
   }
@@ -897,113 +912,17 @@ RCT_EXPORT_METHOD(removeExclusionURLRegex : (NSString *)urlRegex) {
   ApproovLogI(@"removeExclusionURLRegex %@", urlRegex);
 }
 
-/**
- * Prefetches to lower the effective latency of a subsequent token or secure
- * string fetch by starting the operation earlier so the subsequent fetch may be
- * able to use cached data.
- */
-RCT_EXPORT_METHOD(prefetch) {
-  if (ApproovIsEnabled()) {
-    ApproovLogI(@"prefetch initiated");
-    [Approov
-        fetchApproovToken:^(ApproovTokenFetchResult *result) {
-          if ((result.status == ApproovTokenFetchStatusSuccess) ||
-              (result.status == ApproovTokenFetchStatusUnknownURL) ||
-              (result.status == ApproovTokenFetchStatusUnprotectedURL))
-            ApproovLogI(@"prefetch completed okay");
-          else
-            ApproovLogI(
-                @"prefetch: %@",
-                [Approov stringFromApproovTokenFetchStatus:result.status]);
-        }:@"approov.io"];
-  } else if (isInitialized) {
-    ApproovLogI(@"prefetch bypassed because Approov is disabled");
-  } else {
-    ApproovLogI(@"prefetch pending");
-    pendingPrefetch = YES;
-  }
-}
-
 /*
- * Performs a precheck to determine if the app will pass attestation. This
- * requires secure strings to be enabled for the account, although no strings
- * need to be set up. If the attestation fails for any reason then the provided
- * promise is rejected with a description in the message field. If the
- * userInfo.type field is "network" then that indicates the failure was due to
- * networking issues and a user initiated retry should be allowed. If the
- * userInfo.type field is "rejection" then this indicates the attestation was
- * rejected and the userInfo.rejectionARC and userInfo.rejectionReasons fields
- * may provide additional detail.
+ * Does nothing. precheck is obsolete and will be removed in a future major version. It makes no
+ * Approov fetch, logs a warning, and resolves the promise.
  *
- * @param resolve is used if the operation resolved without error
- * @param reject is used if the operation failed with an error
+ * @param resolve is called at once
+ * @param reject is never called
  */
 RCT_EXPORT_METHOD(precheck : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
-  if (!isInitialized) {
-    NSError *error =
-        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                   code:0
-                               userInfo:[self errorUserInfo:NO]];
-    reject(@"approov_error", @"Approov is not initialized", error);
-    return;
-  }
-  if (!ApproovIsEnabled()) {
-    NSError *error =
-        [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                   code:0
-                               userInfo:[self errorUserInfo:NO]];
-    reject(@"approov_error", @"Approov is disabled", error);
-    return;
-  }
-  [Approov
-      fetchSecureString:^(ApproovTokenFetchResult *result) {
-        if (result.status == ApproovTokenFetchStatusUnknownKey)
-          ApproovLogI(@"precheck: passed");
-        else
-          ApproovLogI(
-              @"precheck: %@",
-              [Approov stringFromApproovTokenFetchStatus:result.status]);
-        if (result.status == ApproovTokenFetchStatusRejected) {
-          // fetch failed because the attestation failed
-          NSError *error = [[NSError alloc]
-              initWithDomain:@"io.approov.reactnative"
-                        code:0
-                    userInfo:[self rejectionUserInfo:result.ARC
-                                    rejectionReasons:result.rejectionReasons]];
-          NSString *details =
-              [NSString stringWithFormat:@"Rejected %@ %@", result.ARC,
-                                         result.rejectionReasons];
-          reject(@"precheck", details, error);
-        } else if ((result.status == ApproovTokenFetchStatusNoNetwork) ||
-                   (result.status == ApproovTokenFetchStatusPoorNetwork) ||
-                   (result.status == ApproovTokenFetchStatusMITMDetected)) {
-          // fetch failed with a network related error
-          NSError *error =
-              [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                         code:0
-                                     userInfo:[self errorUserInfo:YES]];
-          NSString *details = [NSString
-              stringWithFormat:
-                  @"Network error: %@",
-                  [Approov stringFromApproovTokenFetchStatus:result.status]];
-          reject(@"precheck", details, error);
-        } else if ((result.status != ApproovTokenFetchStatusSuccess) &&
-                   (result.status != ApproovTokenFetchStatusUnknownKey)) {
-          // fetch failed with a more permanent error
-          NSError *error =
-              [[NSError alloc] initWithDomain:@"io.approov.reactnative"
-                                         code:0
-                                     userInfo:[self errorUserInfo:NO]];
-          NSString *details = [NSString
-              stringWithFormat:
-                  @"Error: %@",
-                  [Approov stringFromApproovTokenFetchStatus:result.status]];
-          reject(@"precheck", details, error);
-        } else
-          // precheck completed successfully
-          resolve(nil);
-      }:@"precheck-dummy-key":nil];
+  ApproovLogW(@"precheck is obsolete. It does nothing and will be removed in a future major version");
+  resolve(nil);
 }
 
 /**
@@ -1102,6 +1021,7 @@ RCT_EXPORT_METHOD(fetchToken : (NSString *)url resolver : (
   }
   [Approov
       fetchApproovToken:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchToken %@: %@", url,
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if ((result.status == ApproovTokenFetchStatusNoNetwork) ||
@@ -1146,24 +1066,51 @@ RCT_EXPORT_METHOD(fetchToken : (NSString *)url resolver : (
  * @param resolve is used if the operation resolved without error
  * @param reject is used if the operation failed with an error
  */
-RCT_EXPORT_METHOD(getMessageSignature : (NSString *)message resolver : (
+RCT_EXPORT_METHOD(getAccountMessageSignature : (NSString *)message resolver : (
     RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  [self resolveAccountSignature:@"getAccountMessageSignature" message:message resolver:resolve rejecter:reject];
+}
+
+// Resolves the account signature of a message, naming the method that was
+// called in a rejection and in the log.
+- (void)resolveAccountSignature:(NSString *)method
+                        message:(NSString *)message
+                       resolver:(RCTPromiseResolveBlock)resolve
+                       rejecter:(RCTPromiseRejectBlock)reject {
   if (!ApproovIsEnabled()) {
     NSError *error = [[NSError alloc] initWithDomain:@"io.approov.reactnative"
                                                 code:0
                                             userInfo:[self errorUserInfo:NO]];
-    reject(@"getMessageSignature", @"Approov is not enabled", error);
+    reject(method, @"Approov is not enabled", error);
     return;
   }
-  ApproovLogI(@"getMessageSignature");
+  ApproovLogI(@"%@", method);
   NSString *signature = [Approov getMessageSignature:message];
   if (signature == nil) {
     NSError *error = [[NSError alloc] initWithDomain:@"io.approov.reactnative"
                                                 code:0
                                             userInfo:[self errorUserInfo:NO]];
-    reject(@"getMessageSignature", @"No signature available", error);
+    reject(method, @"No signature available", error);
   } else
     resolve(signature);
+}
+
+/*
+ * Gets the account signature for the given message, as
+ * getAccountMessageSignature does. Deprecated: the first call in the process
+ * logs a deprecation warning.
+ *
+ * @param message is the message whose content is to be signed
+ * @param resolve is used if the operation resolved without error
+ * @param reject is used if the operation failed with an error
+ */
+RCT_EXPORT_METHOD(getMessageSignature : (NSString *)message resolver : (
+    RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  static dispatch_once_t deprecationLogged;
+  dispatch_once(&deprecationLogged, ^{
+    ApproovLogW(@"getMessageSignature is deprecated: use getAccountMessageSignature");
+  });
+  [self resolveAccountSignature:@"getMessageSignature" message:message resolver:resolve rejecter:reject];
 }
 
 /*
@@ -1212,6 +1159,7 @@ RCT_EXPORT_METHOD(fetchSecureString : (NSString *)key newDef : (NSString *)
   // fetch any secure string keyed by the value
   [Approov
       fetchSecureString:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchSecureString %@ for %@: %@", type, key,
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if (result.status == ApproovTokenFetchStatusRejected) {
@@ -1309,6 +1257,7 @@ RCT_EXPORT_METHOD(fetchCustomJWT : (NSString *)payload resolver : (
 
   [Approov
       fetchCustomJWT:^(ApproovTokenFetchResult *result) {
+        ApproovRecordLastARC(result);
         ApproovLogI(@"fetchCustomJWT: %@",
                     [Approov stringFromApproovTokenFetchStatus:result.status]);
         if (result.status == ApproovTokenFetchStatusRejected) {
@@ -1367,11 +1316,257 @@ RCT_EXPORT_METHOD(getPinningDiagnostics : (RCTPromiseResolveBlock)
   resolve(diagnostics);
 }
 
+/**
+ * Checks if the interceptor is active: its NSURLSession hooks are installed and no
+ * other library has replaced one of them since.
+ *
+ * @param resolve is used to return YES if the interceptor is active, NO otherwise
+ * @param reject is not used, as the check cannot fail
+ */
+RCT_EXPORT_METHOD(isInterceptorActive : (RCTPromiseResolveBlock)
+                      resolve rejecter : (RCTPromiseRejectBlock)reject) {
+  BOOL active = [ApproovRCTInterceptor isInterceptorActive];
+  ApproovLogI(@"isInterceptorActive: %@", active ? @"YES" : @"NO");
+  resolve(@(active));
+}
+
 RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
                       resolve rejecter : (RCTPromiseRejectBlock)reject) {
   NSDictionary *diagnostics = [ApproovRCTInterceptor getSessionDiagnostics];
   ApproovLogI(@"getSessionDiagnostics: %@", diagnostics);
   resolve(diagnostics);
+}
+
+/**
+ * Gets the name of a fetch status, as the SDK enum names it in upper snake case,
+ * such as "NO_NETWORK". It is the value written in a header or a query parameter
+ * in place of a token or a secure string, never the descriptive text.
+ *
+ * @param status is the fetch status
+ * @return the status name
+ */
+static NSString *ApproovStatusName(ApproovTokenFetchStatus status) {
+  switch (status) {
+  case ApproovTokenFetchStatusSuccess: return @"SUCCESS";
+  case ApproovTokenFetchStatusNoNetwork: return @"NO_NETWORK";
+  case ApproovTokenFetchStatusMITMDetected: return @"MITM_DETECTED";
+  case ApproovTokenFetchStatusPoorNetwork: return @"POOR_NETWORK";
+  case ApproovTokenFetchStatusNoApproovService: return @"NO_APPROOV_SERVICE";
+  case ApproovTokenFetchStatusBadURL: return @"BAD_URL";
+  case ApproovTokenFetchStatusUnknownURL: return @"UNKNOWN_URL";
+  case ApproovTokenFetchStatusUnprotectedURL: return @"UNPROTECTED_URL";
+  case ApproovTokenFetchStatusNotInitialized: return @"NOT_INITIALIZED";
+  case ApproovTokenFetchStatusRejected: return @"REJECTED";
+  case ApproovTokenFetchStatusDisabled: return @"DISABLED";
+  case ApproovTokenFetchStatusUnknownKey: return @"UNKNOWN_KEY";
+  case ApproovTokenFetchStatusBadKey: return @"BAD_KEY";
+  case ApproovTokenFetchStatusBadPayload: return @"BAD_PAYLOAD";
+  case ApproovTokenFetchStatusInternalError: return @"INTERNAL_ERROR";
+  }
+  // a status added by a later SDK
+  return @"UNKNOWN_STATUS";
+}
+
+/**
+ * Gets the ARC and the rejection reasons of a fetch result for a log line, each one
+ * only if the SDK gives it. Neither one is a secure string value.
+ *
+ * @param result is the fetch result
+ * @return the text to add to the log line, or an empty string
+ */
+static NSString *ApproovFetchDiagnostics(ApproovTokenFetchResult *result) {
+  NSMutableString *diagnostics = [NSMutableString string];
+  if (result.ARC.length > 0)
+    [diagnostics appendFormat:@", ARC %@", result.ARC];
+  if (result.rejectionReasons.length > 0)
+    [diagnostics appendFormat:@", rejection reasons %@", result.rejectionReasons];
+  return diagnostics;
+}
+
+/**
+ * Builds the regular expression that finds a substitution query parameter and
+ * its value in a URL. The key is matched as a literal string, so that a key
+ * such as "a.b" never matches another parameter.
+ *
+ * @param key is the query parameter key name
+ * @return the regular expression, whose capture group 1 is the value, or nil
+ */
+static NSRegularExpression *ApproovQueryParamRegex(NSString *key) {
+  NSString *pattern = [NSString
+      stringWithFormat:@"[\\?&]%@=([^&;]+)", [NSRegularExpression escapedPatternForString:key]];
+  return [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+}
+
+/**
+ * Determines if a secure string fetch status leaves the value as the app wrote it:
+ * UNKNOWN_KEY (no secure string has the key) and BAD_KEY (the SDK refuses the
+ * value as a key). The package never checks a key itself, so a value such as a
+ * token that the SDK refuses goes out unchanged.
+ *
+ * @param status is the secure string fetch status
+ * @return the reason for the log, or nil if the status is not one of these
+ */
+static NSString *ApproovKeyLeftReason(ApproovTokenFetchStatus status) {
+  if (status == ApproovTokenFetchStatusUnknownKey)
+    return @"value is not a secure string key";
+  if (status == ApproovTokenFetchStatusBadKey)
+    return @"key refused by the SDK (BAD_KEY)";
+  return nil;
+}
+
+/**
+ * Determines if a header carries a value unchanged: only tab and printable
+ * ASCII, and no space or tab at either end.
+ *
+ * @param value is the whole header value, after any required prefix
+ * @return YES if a header carries the value unchanged
+ */
+static BOOL ApproovIsSafeHeaderValue(NSString *value) {
+  for (NSUInteger i = 0; i < value.length; i++) {
+    unichar c = [value characterAtIndex:i];
+    if ((c != '\t') && ((c < 0x20) || (c > 0x7e)))
+      return NO;
+  }
+  // a space or tab at either end is stripped by the receiver (RFC 9110
+  // section 5.5), so the value would not arrive unchanged
+  if (value.length > 0) {
+    unichar first = [value characterAtIndex:0];
+    unichar last = [value characterAtIndex:value.length - 1];
+    if ((first == ' ') || (first == '\t') || (last == ' ') || (last == '\t'))
+      return NO;
+  }
+  return YES;
+}
+
+/**
+ * Determines if a URL carries a secure string unchanged in the given occurrence
+ * of a query parameter, reading it back from the query of the URL as NSURL
+ * parses it. A value that changes the structure of the URL, such as
+ * one holding "&" or "#", is not carried unchanged.
+ *
+ * @param url is the URL with the secure string substituted
+ * @param regex is the regular expression of the query parameter
+ * @param occurrence is the index of the occurrence that was substituted
+ * @param secureString is the secure string
+ * @return YES if the URL carries the secure string as it is or percent-encoded
+ */
+static BOOL ApproovIsCarriedInQuery(NSString *url, NSRegularExpression *regex,
+                                    NSUInteger occurrence, NSString *secureString) {
+  NSURL *parsed = [NSURL URLWithString:url];
+  if (parsed == nil)
+    return NO;
+  NSString *query = [NSURLComponents componentsWithURL:parsed resolvingAgainstBaseURL:NO]
+                        .percentEncodedQuery;
+  if (query == nil)
+    return NO;
+  NSString *stored = [@"?" stringByAppendingString:query];
+  NSArray<NSTextCheckingResult *> *matches =
+      [regex matchesInString:stored options:0 range:NSMakeRange(0, stored.length)];
+  if (matches.count <= occurrence)
+    return NO;
+  NSString *value = [stored substringWithRange:[matches[occurrence] rangeAtIndex:1]];
+  for (NSUInteger i = 0; i < value.length; i++) {
+    unichar c = [value characterAtIndex:i];
+    if ((c < 0x20) || (c > 0x7e))
+      return NO;
+  }
+  return [value isEqualToString:secureString] ||
+         [secureString isEqualToString:[value stringByRemovingPercentEncoding]];
+}
+
+/**
+ * Gets a host as pins are looked up: lower case, with no trailing dot.
+ *
+ * @param host is the host
+ * @return the normalised host
+ */
+static NSString *ApproovNormalisedHost(NSString *host) {
+  NSString *normalised = [host lowercaseString];
+  if ([normalised hasSuffix:@"."])
+    normalised = [normalised substringToIndex:normalised.length - 1];
+  return normalised;
+}
+
+/**
+ * Determines whether a host is an Approov API domain: a key of the SDK pin set
+ * other than the managed trust roots key "*", compared without regard to case or
+ * a trailing dot. While the pins cannot be read no host is an Approov API domain.
+ *
+ * @param host is the request host
+ * @return YES if the host is an Approov API domain, NO otherwise
+ */
+static BOOL ApproovIsApiHost(NSString *host) {
+  NSDictionary<NSString *, NSArray<NSString *> *> *pins = [Approov getPins:@"public-key-sha256"];
+  if (pins == nil)
+    return NO;
+  NSString *wanted = ApproovNormalisedHost(host);
+  for (NSString *domain in pins) {
+    if (![domain isEqualToString:@"*"] && [ApproovNormalisedHost(domain) isEqualToString:wanted])
+      return YES;
+  }
+  return NO;
+}
+
+/**
+ * Gets the result for a request that a mutator aborted with an error: a retry for
+ * an error of type "network", otherwise a failure, with the error description as
+ * the message.
+ *
+ * @param request is the request
+ * @param error is the error from the mutator
+ * @param status is the fetch status, which gives the message if the error has none
+ * @return the result of the interception
+ */
+static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request, NSError *error,
+                                                           ApproovTokenFetchStatus status) {
+  NSString *errorType = [error.userInfo objectForKey:@"type"];
+  ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
+                                        ? ApproovInterceptorActionRetry
+                                        : ApproovInterceptorActionFail;
+  NSString *message = [error localizedDescription];
+  if ((message == nil) || ([message length] == 0))
+    message = [Approov stringFromApproovTokenFetchStatus:status];
+  return [ApproovInterceptorResult createWithRequest:request withAction:action withMessage:message];
+}
+
+/**
+ * Logs by name each substitution header and query parameter that a request
+ * carries and that keeps the value the app wrote, because the request may not
+ * receive secure strings. A value is never logged.
+ *
+ * @param request is the request as the app made it
+ * @param reason is why the request receives no secure strings
+ * @param warn is YES to log a warning, for a configuration problem, NO to log at
+ * debug level
+ */
+- (void)logPlaceholdersLeftIn:(NSURLRequest *)request
+                       reason:(NSString *)reason
+                         warn:(BOOL)warn {
+  NSArray<NSString *> *headers;
+  NSArray<NSString *> *queryKeys;
+  @synchronized(configLock) {
+    headers = [substitutionHeaders allKeys];
+    queryKeys = [substitutionQueryParams allObjects];
+  }
+  for (NSString *header in headers) {
+    if ([request valueForHTTPHeaderField:header] == nil)
+      continue;
+    if (warn)
+      ApproovLogW(@"secure string not substituted in header %@: %@, placeholder left", header, reason);
+    else
+      ApproovLogD(@"secure string not substituted in header %@: %@, placeholder left", header, reason);
+  }
+  NSString *url = request.URL.absoluteString ?: @"";
+  for (NSString *key in queryKeys) {
+    NSRegularExpression *regex = ApproovQueryParamRegex(key);
+    if ((regex == nil) ||
+        ([regex firstMatchInString:url options:0 range:NSMakeRange(0, url.length)] == nil))
+      continue;
+    if (warn)
+      ApproovLogW(@"secure string not substituted in query parameter %@: %@, placeholder left", key, reason);
+    else
+      ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key, reason);
+  }
 }
 
 /**
@@ -1386,6 +1581,40 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
  * @return ApproovInterceptorResult providing the result of the update
  */
 - (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request {
+  // one service mutator makes every decision for this request, even if another is
+  // installed while it is processed; the result carries it for the later decisions
+  ApproovMutatorSnapshot *mutator = [[ApproovServiceMutatorBridge shared] mutatorSnapshot];
+  ApproovInterceptorResult *result = [self interceptRequest:request mutator:mutator];
+  result.mutator = mutator;
+  return result;
+}
+
+/**
+ * Adds Approov to the given request, as interceptRequest: does, with every
+ * decision made by the given service mutator.
+ *
+ * @param request is the request being updated
+ * @param mutator is the service mutator of the request
+ * @return ApproovInterceptorResult providing the result of the update
+ */
+- (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request
+                                       mutator:(ApproovMutatorSnapshot *)mutator {
+  return [self interceptRequest:request mutator:mutator substituteQuery:YES];
+}
+
+/**
+ * Adds Approov to the given request, as interceptRequest:mutator: does, but
+ * substitutes no query parameter if substituteQuery is NO. A redirect target's
+ * query is the server's, so none of its values is looked up or replaced.
+ *
+ * @param request is the request being updated
+ * @param mutator is the service mutator of the request
+ * @param substituteQuery is NO if the query is not the app's own
+ * @return ApproovInterceptorResult providing the result of the update
+ */
+- (ApproovInterceptorResult *)interceptRequest:(NSURLRequest *)request
+                                       mutator:(ApproovMutatorSnapshot *)mutator
+                               substituteQuery:(BOOL)substituteQuery {
   // copy request into a form were it can be updated
   NSMutableURLRequest *updatedRequest = [request mutableCopy];
 
@@ -1405,7 +1634,7 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   NSString *url = updatedRequest.URL.absoluteString;
   if ([host isEqualToString:@"localhost"]) {
     if (!suppressLoggingUnknownURL)
-      ApproovLogD(@"localhost forwarded: %@", url);
+      ApproovLogD(@"localhost forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1424,7 +1653,7 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   });
   if ([debugDevelopmentHosts containsObject:host]) {
     if (!suppressLoggingUnknownURL)
-      ApproovLogD(@"development host forwarded: %@", url);
+      ApproovLogD(@"development host forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1440,9 +1669,9 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
     __block BOOL firstUninitializedForward = NO;
     dispatch_once(&uninitializedForwardReported, ^{ firstUninitializedForward = YES; });
     if (firstUninitializedForward)
-      ApproovLogW(@"uninitialized forwarded (await ApproovService.initialize() before protected requests): %@", url);
+      ApproovLogW(@"uninitialized forwarded (await ApproovService.initialize() before protected requests): %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"uninitialized forwarded: %@", url);
+      ApproovLogD(@"uninitialized forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1455,9 +1684,9 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
     __block BOOL firstBypassForward = NO;
     dispatch_once(&bypassForwardReported, ^{ firstBypassForward = YES; });
     if (firstBypassForward)
-      ApproovLogI(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", url);
+      ApproovLogI(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", url);
+      ApproovLogD(@"Approov disabled (bypass mode) - forwarding request unprotected: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1485,7 +1714,7 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
                               range:NSMakeRange(0, [url length])];
       if (match) {
         if (!suppressLoggingUnknownURL)
-          ApproovLogD(@"excluded url: %@", url);
+          ApproovLogD(@"excluded url: %@", [ApproovService loggableURL:updatedRequest.URL]);
         return [ApproovInterceptorResult
             createWithRequest:updatedRequest
                    withAction:ApproovInterceptorActionProceed
@@ -1508,9 +1737,9 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
     if (firstMainThreadForward)
       ApproovLogW(@"main thread request forwarded WITHOUT Approov protection (no token, "
                   @"no signing); a token fetch would block the main thread. Start "
-                  @"protected requests from a background thread: %@", url);
+                  @"protected requests from a background thread: %@", [ApproovService loggableURL:updatedRequest.URL]);
     else
-      ApproovLogD(@"main thread request forwarded: %@", url);
+      ApproovLogD(@"main thread request forwarded: %@", [ApproovService loggableURL:updatedRequest.URL]);
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1530,9 +1759,11 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
 
   // fetch the Approov token and log the result
   ApproovTokenFetchResult *result = [Approov fetchApproovTokenAndWait:url];
+  ApproovRecordLastARC(result);
   if (!suppressLoggingUnknownURL ||
       ([result status] != ApproovTokenFetchStatusUnknownURL))
-    ApproovLogD(@"token for %@: %@", url, [result loggableToken]);
+    ApproovLogD(@"token for %@: %@", [ApproovService loggableURL:updatedRequest.URL],
+                [result loggableToken]);
 
   // log if a configuration update is received and call fetchConfig to clear the
   // update state
@@ -1544,127 +1775,140 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   // process the token fetch result
   ApproovTokenFetchStatus status = [result status];
 
-  // Call the mutator for anything other than success, unknown URL, and
-  // unprotected URL - it decides whether to proceed or block the request
-  if ((status != ApproovTokenFetchStatusSuccess) &&
-      (status != ApproovTokenFetchStatusUnknownURL) &&
-      (status != ApproovTokenFetchStatusUnprotectedURL)) {
+  // a failure status says nothing about the host, so a host that is not an
+  // Approov API domain is treated like UNKNOWN_URL and the request is sent
+  // untouched; the mutator is still consulted so that an app's own mutator may
+  // abort it, while the standard decisions never do
+  BOOL isFailure = (status != ApproovTokenFetchStatusSuccess) &&
+                   (status != ApproovTokenFetchStatusUnknownURL) &&
+                   (status != ApproovTokenFetchStatusUnprotectedURL);
+  if (isFailure && !ApproovIsApiHost(host)) {
     @try {
       NSError *mutatorError = nil;
-      BOOL shouldProceed = [[ApproovServiceMutatorBridge shared]
-          handleInterceptorFetchTokenResult:result
-                                        url:url
-                               errorPointer:&mutatorError];
-
-      // If mutator returned false, block the request as appropriate
-      if (!shouldProceed) {
-        // If the mutator provided an explicit error, honor it rather than
-        // falling back to default status handling.
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = ApproovInterceptorActionFail;
-          if ([errorType isEqualToString:@"network"]) {
-            action = ApproovInterceptorActionRetry;
-          }
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
-        }
-
-        if (status == ApproovTokenFetchStatusNoNetwork ||
-            status == ApproovTokenFetchStatusPoorNetwork ||
-            status == ApproovTokenFetchStatusMITMDetected) {
-          return [ApproovInterceptorResult
-              createWithRequest:updatedRequest
-                     withAction:ApproovInterceptorActionRetry
-                    withMessage:[Approov
-                                    stringFromApproovTokenFetchStatus:status]];
-        } else if (status == ApproovTokenFetchStatusNoApproovService) {
-          // Default behavior for NO_APPROOV_SERVICE is to proceed without an
-          // Approov token unless a custom mutator chooses otherwise.
-          // We fall through to allow status injection if enabled.
-        } else {
-          return [ApproovInterceptorResult
-              createWithRequest:updatedRequest
-                     withAction:ApproovInterceptorActionFail
-                    withMessage:[Approov
-                                    stringFromApproovTokenFetchStatus:status]];
-        }
-      }
-      // If shouldProceed is YES, we fall through below to add headers
+      if (![[ApproovServiceMutatorBridge shared]
+              handleInterceptorFetchTokenResultIgnoringStandardDecisions:result
+                                                                     url:url
+                                                                 mutator:mutator
+                                                            errorPointer:&mutatorError])
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
     } @catch (NSException *exception) {
       return [ApproovInterceptorResult
           createWithRequest:updatedRequest
                  withAction:ApproovInterceptorActionFail
                 withMessage:exception.reason];
     }
+    ApproovLogD(@"token fetch for %@: %@, not an Approov API domain, proceeding untouched", host,
+                ApproovStatusName(status));
+    BOOL isHostHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHostHTTPS ? @"not an Approov API domain" : @"request is not https")
+                           warn:(!isHostHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
   }
 
-  if (status == ApproovTokenFetchStatusSuccess) {
-    // add the Approov token to the required header
-    if ((result.token != nil && result.token.length > 0) ||
-        useApproovStatusIfNoToken) {
-      NSString *tokenHeader;
-      @synchronized(configLock) {
-        tokenHeader = approovTokenHeader;
-      }
-      NSString *tokenPrefix;
-      @synchronized(configLock) {
-        tokenPrefix = approovTokenPrefix;
-      }
-      NSString *value = @"";
-      if (useApproovStatusIfNoToken &&
-          (!result.token || result.token.length == 0)) {
-        value = [NSString
-            stringWithFormat:@"%@%@", tokenPrefix,
-                             [Approov
-                                 stringFromApproovTokenFetchStatus:result
-                                                                       .status]];
-      } else {
-        value = [NSString stringWithFormat:@"%@%@", tokenPrefix, [result token]];
-      }
-      [updatedRequest setValue:value forHTTPHeaderField:tokenHeader];
-    }
+  // the mutator decides whether the request proceeds with the Approov headers its
+  // status allows, proceeds with none, or is aborted
+  BOOL proceedWithHeaders = NO;
+  @try {
+    NSError *mutatorError = nil;
+    proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
+        handleInterceptorFetchTokenResult:result
+                                      url:url
+                                  mutator:mutator
+                             errorPointer:&mutatorError];
+    if (!proceedWithHeaders && (mutatorError != nil))
+      return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+  } @catch (NSException *exception) {
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionFail
+              withMessage:exception.reason];
+  }
 
+  // a host not added to Approov has nothing added or substituted, whatever the
+  // mutator decided, and the mutator may send a request with a failure status
+  // untouched, so it also carries no secure strings
+  BOOL isHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+  if ((status == ApproovTokenFetchStatusUnknownURL) || (isFailure && !proceedWithHeaders)) {
+    if (isFailure)
+      ApproovLogD(@"token fetch for %@: %@, proceeding with no Approov header", host,
+                  ApproovStatusName(status));
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHTTPS ? [NSString stringWithFormat:@"token fetch status %@",
+                                                                      ApproovStatusName(status)]
+                                         : @"request is not https")
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+  }
+
+  // a BAD_URL request or a request that is not https is not a protected channel, so
+  // the mutator may let it proceed, but it is sent exactly as the app wrote it: no
+  // token header, no trace header and no secure strings. With no token header there
+  // is also nothing for the signer to sign
+  if ((status == ApproovTokenFetchStatusBadURL) || !isHTTPS) {
+    ApproovLogD(@"token fetch for %@: %@, %@, proceeding with no Approov header", host,
+                ApproovStatusName(status), isHTTPS ? @"bad URL" : @"request is not https");
+    [self logPlaceholdersLeftIn:request
+                         reason:(isHTTPS ? [NSString stringWithFormat:@"token fetch status %@",
+                                                                      ApproovStatusName(status)]
+                                         : @"request is not https")
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+    return [ApproovInterceptorResult
+        createWithRequest:updatedRequest
+               withAction:ApproovInterceptorActionProceed
+              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+  }
+
+  // the token and trace headers are added on any https request the mutator lets
+  // proceed with them, except a secrets-only one (UNPROTECTED_URL). After a failure
+  // status the token header holds an empty token, or the status name if
+  // useApproovStatusIfNoToken is set, and the trace header is sent whenever the SDK
+  // provides a trace ID, even an empty one, as evidence that Approov processing
+  // occurred
+  if (proceedWithHeaders && (status != ApproovTokenFetchStatusUnprotectedURL)) {
+    NSString *tokenHeader;
+    NSString *tokenPrefix;
     NSString *traceIDHeader;
+    BOOL useStatus = useApproovStatusIfNoToken;
     @synchronized(configLock) {
+      tokenHeader = approovTokenHeader;
+      tokenPrefix = approovTokenPrefix ?: @"";
       traceIDHeader = approovTraceIDHeader;
     }
-    NSString *traceID = [result traceID];
-    if (traceIDHeader != nil && traceID != nil && traceID.length > 0) {
+    NSString *token = result.token ?: @"";
+    if ((token.length == 0) && useStatus)
+      token = ApproovStatusName(status);
+    if (isFailure)
+      ApproovLogD(@"token fetch for %@: %@, %@", host, ApproovStatusName(status),
+                  useStatus ? @"proceeding with the status in the token header"
+                            : @"proceeding with an empty token header");
+    if (tokenHeader.length != 0)
+      [updatedRequest setValue:[tokenPrefix stringByAppendingString:token]
+            forHTTPHeaderField:tokenHeader];
+    NSString *traceID = result.traceID;
+    if ((traceIDHeader.length != 0) && (traceID != nil))
       [updatedRequest setValue:traceID forHTTPHeaderField:traceIDHeader];
-    }
-  } else if ((status != ApproovTokenFetchStatusUnknownURL) &&
-             (status != ApproovTokenFetchStatusUnprotectedURL)) {
-    // We are proceeding (allowed by mutator) with a failure status.
-    // Add the status string to the Approov token header if
-    // useApproovStatusIfNoToken is set, so callers can observe it.
-    ApproovLogD(@"Proceeding with failure status %ld, useApproovStatusIfNoToken=%d", (long)status, useApproovStatusIfNoToken);
-    if (useApproovStatusIfNoToken) {
-      NSString *tokenHeader;
-      @synchronized(configLock) {
-        tokenHeader = approovTokenHeader;
-      }
-      NSString *tokenPrefix;
-      @synchronized(configLock) {
-        tokenPrefix = approovTokenPrefix;
-      }
-      NSString *value = [NSString
-          stringWithFormat:@"%@%@", tokenPrefix,
-                           [Approov stringFromApproovTokenFetchStatus:status]];
-      [updatedRequest setValue:value forHTTPHeaderField:tokenHeader];
-    }
   }
 
-  // we just return early with anything other than a success
-  // - this is to ensure we don't make further Approov fetches if there has been
-  // a problem and also that we don't do header or query parameter substitutions
-  // in domains not known to Approov (which therefore might not be pinned)
-  if (status != ApproovTokenFetchStatusSuccess) {
+  // secure strings are substituted only on a protected channel: an https request to
+  // a token-protected API (SUCCESS) or a secrets-only API (UNPROTECTED_URL, a domain
+  // added with no Approov token). Any other request keeps every placeholder as the
+  // app wrote it, and no further fetch is made for it; a request that is not https
+  // has already been sent on above, so the https check here is only a safeguard.
+  if (((status != ApproovTokenFetchStatusSuccess) &&
+       (status != ApproovTokenFetchStatusUnprotectedURL)) || !isHTTPS) {
+    NSString *reason = isHTTPS
+        ? [NSString stringWithFormat:@"token fetch status %@", ApproovStatusName(status)]
+        : @"request is not https";
+    [self logPlaceholdersLeftIn:request
+                         reason:reason
+                           warn:(!isHTTPS || (status == ApproovTokenFetchStatusBadURL))];
     return [ApproovInterceptorResult
         createWithRequest:updatedRequest
                withAction:ApproovInterceptorActionProceed
@@ -1679,46 +1923,51 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   }
 
   // we now deal with any header substitutions, which may require further
-  // fetches but these should be using cached results
+  // fetches but these should be using cached results. A secure string that cannot
+  // be fetched has its status name written in place of the placeholder, after any
+  // required prefix, as evidence for the backend; UNKNOWN_KEY leaves the value as
+  // the app wrote it, since it is not a secure string key, and so does BAD_KEY, a
+  // value the SDK refuses as a key. A value is never logged.
+  ApproovTokenFetchStatus tokenStatus = status;
   for (NSString *header in subsHeaders) {
     NSString *prefix = subsHeaders[header];
     NSString *value = [request valueForHTTPHeaderField:header];
     if ((value != nil) && (prefix != nil) && (value.length > prefix.length) &&
         (([prefix length] == 0) || [value hasPrefix:prefix])) {
       // the request contains the header we want to replace
-      result = [Approov
-          fetchSecureStringAndWait:[value substringFromIndex:prefix.length
-      ]:nil];
+      NSString *key = [value substringFromIndex:prefix.length];
+      result = [Approov fetchSecureStringAndWait:key:nil];
+      ApproovRecordLastARC(result);
       status = [result status];
-      ApproovLogD(@"substituting header %@: %@", header,
-                  [Approov stringFromApproovTokenFetchStatus:status]);
+      ApproovLogD(@"substituting header %@: %@", header, ApproovStatusName(status));
       NSError *mutatorError = nil;
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorHeaderSubstitutionResult:result
                                             header:header
+                                           mutator:mutator
                                       errorPointer:&mutatorError];
-      if (!shouldSubstitute) {
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
-                                                ? ApproovInterceptorActionRetry
-                                                : ApproovInterceptorActionFail;
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
+      if (!shouldSubstitute && (mutatorError != nil))
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+      NSString *secureString = result.secureString;
+      if (shouldSubstitute && (secureString.length > 0)) {
+        if (!ApproovIsSafeHeaderValue([prefix stringByAppendingString:secureString])) {
+          // a value a header cannot carry leaves the placeholder and is never logged
+          ApproovLogW(@"secure string not substituted in header %@: invalid character in value, "
+                      @"placeholder left", header);
+        } else {
+          // update the header value with the actual secret
+          [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, secureString]
+                forHTTPHeaderField:header];
         }
-        continue;
-      }
-
-      if (status == ApproovTokenFetchStatusSuccess) {
-        // update the header value with the actual secret
-        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix,
-                                                            result.secureString]
+      } else if ((status != ApproovTokenFetchStatusSuccess) && (ApproovKeyLeftReason(status) == nil)) {
+        ApproovLogD(@"secure string not substituted in header %@: secure string fetch status %@%@, "
+                    @"status sent in its place", header, ApproovStatusName(status),
+                    ApproovFetchDiagnostics(result));
+        [updatedRequest setValue:[NSString stringWithFormat:@"%@%@", prefix, ApproovStatusName(status)]
               forHTTPHeaderField:header];
+      } else {
+        ApproovLogD(@"secure string not substituted in header %@: %@, placeholder left", header,
+                    ApproovKeyLeftReason(status) ?: @"no secure string");
       }
     }
   }
@@ -1731,71 +1980,90 @@ RCT_EXPORT_METHOD(getSessionDiagnostics : (RCTPromiseResolveBlock)
   }
 
   // we now deal with any query parameter substitutions, which may require
-  // further fetches but these should be using cached results
+  // further fetches but these should be using cached results. Every occurrence of
+  // a parameter in the query is substituted, each value looked up as its own key,
+  // and the search is confined to the query after the first '?' and before any '#'
+  NSString *originalURL = url;
+  if (!substituteQuery)
+    subsQueryParams = [NSSet set];
   for (NSString *key in subsQueryParams) {
-    NSString *pattern = [NSString stringWithFormat:@"[\\?&]%@=([^&;]+)", key];
-    NSError *error = nil;
-    NSRegularExpression *regex =
-        [NSRegularExpression regularExpressionWithPattern:pattern
-                                                  options:0
-                                                    error:&error];
-    if (error) {
-      NSString *detail =
-          [NSString stringWithFormat:
-                        @"Approov query parameter substitution regex error: %@",
-                        [error localizedDescription]];
+    NSRegularExpression *regex = ApproovQueryParamRegex(key);
+    if (regex == nil) {
       return [ApproovInterceptorResult
           createWithRequest:updatedRequest
                  withAction:ApproovInterceptorActionFail
-                withMessage:detail];
+                withMessage:@"Approov query parameter substitution regex error"];
     }
-    NSTextCheckingResult *match =
-        [regex firstMatchInString:url
-                          options:0
-                            range:NSMakeRange(0, [url length])];
-    if (match) {
+    NSUInteger occurrence = 0;
+    // a '?' after the first '#' is in the fragment, so the URL has no query
+    NSUInteger queryAt = [url rangeOfString:@"?"].location;
+    NSUInteger fragmentAt = [url rangeOfString:@"#"].location;
+    NSUInteger from = ((fragmentAt != NSNotFound) && (queryAt != NSNotFound) && (queryAt > fragmentAt))
+                          ? NSNotFound
+                          : queryAt;
+    while (from != NSNotFound) {
+      NSRange hash = [url rangeOfString:@"#" options:0 range:NSMakeRange(from, url.length - from)];
+      NSUInteger end = (hash.location == NSNotFound) ? url.length : hash.location;
+      NSTextCheckingResult *match = [regex firstMatchInString:url
+                                                      options:0
+                                                        range:NSMakeRange(from, end - from)];
+      if (match == nil)
+        break;
       // the request contains the query parameter we want to replace
-      NSString *matchText = [url substringWithRange:[match rangeAtIndex:1]];
+      NSRange valueRange = [match rangeAtIndex:1];
+      from = NSMaxRange(valueRange);
+      NSString *matchText = [url substringWithRange:valueRange];
       result = [Approov fetchSecureStringAndWait:matchText:nil];
+      ApproovRecordLastARC(result);
       status = [result status];
-      ApproovLogD(@"substituting query parameter %@: %@", key,
-                  [Approov stringFromApproovTokenFetchStatus:result.status]);
+      ApproovLogD(@"substituting query parameter %@: %@", key, ApproovStatusName(status));
       NSError *mutatorError = nil;
       BOOL shouldSubstitute = [[ApproovServiceMutatorBridge shared]
           handleInterceptorQueryParamSubstitutionResult:result
                                                queryKey:key
+                                                mutator:mutator
                                            errorPointer:&mutatorError];
-      if (!shouldSubstitute) {
-        if (mutatorError != nil) {
-          NSString *errorType = [mutatorError.userInfo objectForKey:@"type"];
-          ApproovInterceptorAction action = [errorType isEqualToString:@"network"]
-                                                ? ApproovInterceptorActionRetry
-                                                : ApproovInterceptorActionFail;
-          NSString *message = [mutatorError localizedDescription];
-          if (message == nil || [message length] == 0) {
-            message = [Approov stringFromApproovTokenFetchStatus:status];
-          }
-          return [ApproovInterceptorResult createWithRequest:updatedRequest
-                                                  withAction:action
-                                                 withMessage:message];
+      if (!shouldSubstitute && (mutatorError != nil))
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+      NSString *secureString = result.secureString;
+      if (shouldSubstitute && (secureString.length > 0)) {
+        // substitute this occurrence and read it back from the URL, leaving the
+        // placeholder if the URL would not carry the value unchanged
+        NSString *candidate = [url stringByReplacingCharactersInRange:valueRange
+                                                           withString:secureString];
+        if (ApproovIsCarriedInQuery(candidate, regex, occurrence, secureString)) {
+          url = candidate;
+          from = valueRange.location + secureString.length;
+        } else {
+          ApproovLogW(@"secure string not substituted in query parameter %@: value cannot be carried "
+                      @"in the URL, placeholder left", key);
         }
-        continue;
+      } else if ((status != ApproovTokenFetchStatusSuccess) && (ApproovKeyLeftReason(status) == nil)) {
+        ApproovLogD(@"secure string not substituted in query parameter %@: secure string fetch "
+                    @"status %@%@, status sent in its place", key, ApproovStatusName(status),
+                    ApproovFetchDiagnostics(result));
+        NSString *statusName = ApproovStatusName(status);
+        url = [url stringByReplacingCharactersInRange:valueRange withString:statusName];
+        from = valueRange.location + statusName.length;
+      } else {
+        ApproovLogD(@"secure string not substituted in query parameter %@: %@, placeholder left", key,
+                    ApproovKeyLeftReason(status) ?: @"no secure string");
       }
-
-      if (status == ApproovTokenFetchStatusSuccess) {
-        // update the URL with the actual secret
-        url = [url stringByReplacingCharactersInRange:[match rangeAtIndex:1]
-                                           withString:result.secureString];
-        [updatedRequest setURL:[NSURL URLWithString:url]];
-      }
+      occurrence++;
     }
+  }
+  if (![url isEqualToString:originalURL]) {
+    // every value written was read back from a URL that parses, so this one does
+    NSURL *substitutedURL = [NSURL URLWithString:url];
+    if (substitutedURL != nil)
+      [updatedRequest setURL:substitutedURL];
   }
 
   // return the updated request
   return [ApproovInterceptorResult
       createWithRequest:updatedRequest
              withAction:ApproovInterceptorActionProceed
-            withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+            withMessage:[Approov stringFromApproovTokenFetchStatus:tokenStatus]];
 }
 
 // Subject Public Key Info (SPKI) headers for public keys' type and size. Only
@@ -1965,10 +2233,19 @@ static NSDictionary<NSString *, NSDictionary<NSNumber *, NSData *> *> *sSPKIHead
     return ApproovTrustDecisionNotPinned;
   }
 
-  // get the Approov pins for the host domain
+  // get the Approov pins for the host domain, looked up without regard to case or
+  // a trailing dot, as the host of a URL may carry either
   NSDictionary<NSString *, NSArray<NSString *> *> *approovPins =
       [Approov getPins:@"public-key-sha256"];
-  NSArray<NSString *> *pinsForHost = approovPins[host];
+  NSString *wantedHost = ApproovNormalisedHost(host);
+  NSArray<NSString *> *pinsForHost = nil;
+  for (NSString *domain in approovPins) {
+    if (![domain isEqualToString:@"*"] && [ApproovNormalisedHost(domain) isEqualToString:wantedHost]) {
+      pinsForHost = approovPins[domain];
+      break;
+    }
+  }
+  BOOL isAddedDomain = (pinsForHost != nil);
 
   // if there are no pins for the domain (but the host is present) then use any
   // managed trust roots instead
@@ -1977,7 +2254,26 @@ static NSDictionary<NSString *, NSDictionary<NSNumber *, NSData *> *> *sSPKIHead
 
   // if we are not pinning then we consider this level of trust to be acceptable
   if ((pinsForHost == nil) || [pinsForHost count] == 0) {
-    ApproovLogD(@"verifyPins host %@ not pinned", host);
+    if (isAddedDomain) {
+      // a domain added to Approov with no pins and no managed trust roots is a
+      // configuration problem worth one warning per host
+      static NSMutableSet<NSString *> *unpinnedAddedHosts = nil;
+      static dispatch_once_t unpinnedAddedHostsOnce;
+      dispatch_once(&unpinnedAddedHostsOnce, ^{ unpinnedAddedHosts = [NSMutableSet set]; });
+      BOOL firstForHost = NO;
+      @synchronized(unpinnedAddedHosts) {
+        if (![unpinnedAddedHosts containsObject:wantedHost]) {
+          [unpinnedAddedHosts addObject:wantedHost];
+          firstForHost = YES;
+        }
+      }
+      if (firstForHost)
+        ApproovLogW(@"verifyPins host %@ is added to Approov but has no pins", host);
+      else
+        ApproovLogD(@"verifyPins host %@ is added to Approov but has no pins", host);
+    } else {
+      ApproovLogD(@"verifyPins host %@ not pinned", host);
+    }
     return ApproovTrustDecisionNotPinned;
   }
 
@@ -2071,6 +2367,29 @@ RCT_EXPORT_METHOD(updateClientFactory : (BOOL)wrapExisting resolve : (
   ApproovLogI(@"updateClientFactory (iOS stub) called with wrapExisting: %@",
               wrapExisting ? @"YES" : @"NO");
   resolve(@YES);
+}
+
+/**
+ * Gets a URL for the log, without its user info, query or fragment, which can
+ * hold secrets.
+ *
+ * @param url is the URL
+ * @return the URL without user info, query or fragment
+ */
++ (NSString *)loggableURL:(NSURL *)url {
+  NSURLComponents *components = (url != nil)
+      ? [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO] : nil;
+  if (components == nil)
+    return @"";
+  components.user = nil;
+  components.password = nil;
+  components.query = nil;
+  components.fragment = nil;
+  return components.string ?: @"";
+}
+
++ (BOOL)sharedApproovEnabled {
+  return ApproovIsEnabled();
 }
 
 + (NSString *)getInstallMessageSignature:(NSString *)message {
@@ -2197,6 +2516,7 @@ RCT_EXPORT_METHOD(fetchWithApproov : (NSString *)url options : (NSDictionary *)
                 processRequest:finalRequest
                    tokenHeader:[ApproovService sharedTokenHeader]
                  traceIDHeader:[ApproovService sharedTraceIDHeader]
+                       mutator:result.mutator
                   errorPointer:&mutatorError];
         if (!mutatorSucceeded) {
           reject(@"approov_error",
@@ -2210,7 +2530,8 @@ RCT_EXPORT_METHOD(fetchWithApproov : (NSString *)url options : (NSDictionary *)
         // redirect to another host would carry the token, signature and
         // substituted secrets issued for this one.
         [PinningURLSessionDelegate recordPreApproovRequest:request
-                                        onProcessedRequest:finalRequest];
+                                        onProcessedRequest:finalRequest
+                                                   mutator:result.mutator];
 
         // 4. Create an isolated, unswizzled NSURLSession with our Pinning
         // Delegate

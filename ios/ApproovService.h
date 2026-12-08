@@ -24,6 +24,8 @@
 
 #import <React/RCTBridgeModule.h>
 
+@class ApproovMutatorSnapshot;
+
 /// Recommended actions after an interception
 typedef NS_ENUM(NSInteger, ApproovInterceptorAction) {
   ApproovInterceptorActionProceed,
@@ -42,6 +44,10 @@ typedef NS_ENUM(NSInteger, ApproovInterceptorAction) {
 
 /// Message describing the result
 @property(copy) NSString *message;
+
+/// The service mutator that made the decisions for the request, to be used for
+/// every later decision of the same request
+@property(nullable) ApproovMutatorSnapshot *mutator;
 
 /// Creates an interceptor result.
 ///
@@ -84,6 +90,34 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 /// @return the result including a modifieed request and status code and message
 - (ApproovInterceptorResult * _Nonnull)interceptRequest:(NSURLRequest * _Nonnull)request;
 
+/// Intercepts a request as interceptRequest: does, with every decision made by
+/// the given service mutator, such as for a redirect of a request it decided.
+///
+/// @param request the request
+/// @param mutator the service mutator of the request
+/// @return the result including a modified request and status code and message
+- (ApproovInterceptorResult * _Nonnull)interceptRequest:(NSURLRequest * _Nonnull)request
+                                                mutator:(ApproovMutatorSnapshot * _Nonnull)mutator;
+
+/// Intercepts a request as interceptRequest:mutator: does, substituting no
+/// query parameter if substituteQuery is NO, as for a redirect target whose
+/// query is the server's.
+///
+/// @param request the request
+/// @param mutator the service mutator of the request
+/// @param substituteQuery NO if the query is not the app's own
+/// @return the result including a modified request and status code and message
+- (ApproovInterceptorResult * _Nonnull)interceptRequest:(NSURLRequest * _Nonnull)request
+                                                mutator:(ApproovMutatorSnapshot * _Nonnull)mutator
+                                        substituteQuery:(BOOL)substituteQuery;
+
+/// Gets a URL for the log, without its user info, query or fragment, which can
+/// hold secrets.
+///
+/// @param url is the URL
+/// @return the URL without user info, query or fragment
++ (NSString * _Nonnull)loggableURL:(NSURL * _Nullable)url;
+
 /// Verifies the server presents valid pinned certificates.
 ///
 /// @param serverTrust the server's trust object
@@ -92,11 +126,10 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 - (ApproovTrustDecision)verifyPins:(SecTrustRef _Nonnull)serverTrust
                            forHost:(NSString * _Nonnull)host;
 
-/// Returns the current state of proceed on network fail.
+/// Returns whether the fetch status is used as the token header value if the
+/// token is empty.
 ///
-/// @return YES if proceed on network fail is enabled
-// + (BOOL)sharedProceedOnNetworkFailure;
-
+/// @return YES if the status is used as the token header value
 + (BOOL)sharedUseApproovStatusIfNoToken;
 
 /// Returns the current token header.
@@ -113,6 +146,11 @@ typedef NS_ENUM(NSUInteger, ApproovTrustDecision) {
 ///
 /// @return a set of exclusion URL regexs
 + (NSMutableSet<NSString *> * _Nullable)sharedExclusionURLRegexs;
+
+/// Returns whether Approov is initialized with a configuration, so is not in bypass mode.
+///
+/// @return YES if Approov protection is enabled
++ (BOOL)sharedApproovEnabled;
 
 /// Gets the signature for the given message using the install private key.
 ///

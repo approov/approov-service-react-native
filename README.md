@@ -2,9 +2,9 @@
 
 ![React Native](https://img.shields.io/badge/React%20Native-0.76%2B-61DAFB?logo=react&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-minSdk%2025-3DDC84?logo=android&logoColor=white)
-![iOS](https://img.shields.io/badge/iOS-11.0%2B-000000?logo=apple&logoColor=white)
+![iOS](https://img.shields.io/badge/iOS-12.0%2B-000000?logo=apple&logoColor=white)
 ![npm](https://img.shields.io/npm/v/%40approov%2Fapproov-service-react-native?logo=npm&color=CB3837)
-![Approov SDK](https://img.shields.io/badge/Approov%20SDK-3.5.3-0055CC)
+![Approov SDK](https://img.shields.io/badge/Approov%20SDK-3.7.0-0055CC)
 ![Message Signing](https://img.shields.io/badge/Message%20Signing-RFC%209421-6A1B9A)
 ![CI](https://github.com/approov/approov-service-react-native/actions/workflows/build_and_test.yml/badge.svg)
 
@@ -37,13 +37,52 @@ expo install @approov/approov-service-react-native
 
 ## Manifest / Project Changes
 
-For iOS you must install [pod](https://cocoapods.org/) dependencies. Change to the `ios` directory and run:
+For iOS you must install [pod](https://cocoapods.org/) dependencies. The package needs the Approov iOS SDK 3.7.0, which is not on the CocoaPods trunk. Add this line to your app target in `ios/Podfile`:
+
+```ruby
+pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'
+```
+
+Then change to the `ios` directory and run:
 
 ```shell
 pod install
 ```
 
 Do not worry if this generates warnings about duplicate UUIDs.
+
+Expo makes `ios/Podfile` again on each `expo prebuild`, which removes the line above. In an Expo app, add this config plugin to your app, for example as `plugins/withApproovPod.js`. It adds the line to the app target of the Podfile. The package does not depend on Expo, so the plugin is part of your app.
+
+```javascript
+const fs = require('fs');
+const path = require('path');
+const { withDangerousMod } = require('expo/config-plugins');
+
+const APPROOV_POD = "pod 'approov-ios-sdk', :git => 'https://github.com/approov/approov-ios-sdk.git', :tag => '3.7.0'";
+
+module.exports = function withApproovPod(config) {
+  return withDangerousMod(config, ['ios', async (config) => {
+    const podfile = path.join(config.modRequest.platformProjectRoot, 'Podfile');
+    const contents = fs.readFileSync(podfile, 'utf8');
+    if (!contents.includes("pod 'approov-ios-sdk'")) {
+      fs.writeFileSync(podfile, contents.replace(/(target '[^']+' do\n)/, `$1  ${APPROOV_POD}\n`));
+    }
+    return config;
+  }]);
+};
+```
+
+Then add the plugin to `app.json`:
+
+```json
+{
+  "expo": {
+    "plugins": ["./plugins/withApproovPod"]
+  }
+}
+```
+
+For Android, if the manifest merge reports a conflict on `application@label`, add `tools:replace="android:label"` to your `<application>` element. The `tools` prefix needs `xmlns:tools="http://schemas.android.com/tools"` on the `<manifest>` element.
 
 ## Initializing Approov
 
@@ -86,7 +125,7 @@ async function startProtectedRequests() {
 }
 ```
 
-If you prefer component-wrapped startup, wrap your application with `ApproovProvider`. The same initialization requirement applies: protected requests must remain blocked until initialization completes successfully, including requests started outside the provider's children. Initialization resets the token, binding and substitution headers, exclusion regexes and any service mutator, so apply those in `onInitialized`, which runs after each successful initialization and before `approovReady` becomes true. `onInit` runs *before* initialization, so anything it sets from that list is lost. See [Configuration Is Reset By Initialization](USAGE.md#configuration-is-reset-by-initialization):
+If you prefer component-wrapped startup, wrap your application with `ApproovProvider`. The same initialization requirement applies: protected requests must remain blocked until initialization completes successfully, including requests started outside the provider's children. Initialization resets the token, binding and substitution headers, exclusion regexes and any service mutator, so apply those in `onInitialized`, which runs after each successful initialization and before `approovReady` becomes true. `onInit` runs *before* initialization, so anything it sets from that list is lost. See [Configuration Is Reset By Initialization](ADVANCED.md#configuration-is-reset-by-initialization):
 
 ```javascript
 const approovConfiguration = () => {
@@ -110,7 +149,9 @@ On Android, token processing uses an application interceptor and certificate pin
 
 Once initialization succeeds, network requests may have Approov tokens, message signatures, dynamic pinning, or secure substitutions applied. Initially you will not have set which API domains to protect, so requests are unchanged, but the service will contact the Approov cloud and log `UNKNOWN_URL` (Android) or `unknown URL` (iOS).
 
-**WebSockets are not supported.** A WebSocket connection, including GraphQL subscriptions carried over one, is passed through without an Approov token, secure string substitution or message signature, and Approov does not pin it. Protect only HTTPS requests with Approov; GraphQL queries and mutations sent over HTTPS are protected like any other request. See [USAGE.md](USAGE.md#websockets-are-not-supported).
+A backend can check the install signature only when the Approov token carries the install public key. Turn this on for your account with `approov policy -setInstallPubKey on` (see [installation message signing](https://docs.approov.io/operations/message-signing/installation/)).
+
+**WebSockets are not supported.** A WebSocket connection, including GraphQL subscriptions carried over one, is passed through without an Approov token, secure string substitution or message signature, and Approov does not pin it. Protect only HTTPS requests with Approov; GraphQL queries and mutations sent over HTTPS are protected like any other request. See [ADVANCED.md](ADVANCED.md#websockets-are-not-supported).
 
 Support is provided for the [rn-fetch-blob](https://github.com/joltup/rn-fetch-blob) networking stack through the [@approov/rn-fetch-blob](https://www.npmjs.com/package/@approov/rn-fetch-blob) fork:
 
@@ -135,7 +176,7 @@ Your Approov onboarding email should contain a link to [Live Metrics Graphs](htt
 ## Next Steps
 
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) for the service layer's network interception design on iOS and Android, race conditions, interference from third-party SDKs, and the `fetchWithApproov` alternative.
-- Read [USAGE.md](USAGE.md) for detailed instructions on message signing, token binding, custom network mutators, API protection, and secrets protection.
+- Read [ADVANCED.md](ADVANCED.md) for detailed instructions on message signing, token binding, custom network mutators, API protection, and secrets protection.
 - Read [REFERENCE.md](REFERENCE.md) for the complete React Native `ApproovService` interface.
 - Read [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for platform-specific setup and runtime diagnostics.
 - See the [Quickstart](https://github.com/approov/quickstart-react-native) sample application for a working integration.

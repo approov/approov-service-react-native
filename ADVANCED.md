@@ -1,4 +1,4 @@
-# Usage
+# Advanced Options
 
 This document describes the features and functionality of the Approov Service for React Native. It provides details on how to interact with the service layer and customize its behavior to suit your application's needs.
 
@@ -187,7 +187,17 @@ Do not put secure string placeholders in WebSocket URLs or headers, and do not r
 Approov credentials never follow a redirect to another origin. An origin is the scheme, host and port, so a redirect from `https` to `http` on the same host, or to another port, counts as another origin. What happens to the follow-up differs by platform:
 
 * **Android:** a follow-up to another origin carries no Approov token, trace ID, message signature or substituted secure string, and it is not protected again, even if that origin is an Approov-protected API. Call such an API directly instead of through a redirect. A header the app sets itself on a new request built from `Response.request()` is kept. A follow-up to the same origin is sent as it is, with the token and any signature issued for the first request; a signature that covers the path or method no longer matches a redirect that changes them.
-* **iOS:** a follow-up is processed again for its own URL. Everything Approov added for the previous attempt is taken out (a substituted secure string goes back to its placeholder), and the follow-up is then protected, signed and pinned like a new request to that URL. A follow-up that Approov would block (for example a cleartext `http` URL, which is `BAD_URL`) fails with the same error as a first request (`499`, or `503` for a network status), not as a cancellation.
+* **iOS:** a follow-up is processed again for its own URL. Everything Approov added for the previous attempt is taken out (a substituted secure string goes back to its placeholder), and the follow-up is then protected, signed and pinned like a new request to that URL. A follow-up that Approov would block (for example a cleartext `http` URL, which is `BAD_URL`) fails with the same error as a first request (`499`, or `503` for a network status), not as a cancellation. Query parameter values that the server put in the redirect target are not looked up or replaced, as they come from the server.
+
+## Secure Strings
+
+Headers added with `addSubstitutionHeader` and query parameters added with `addSubstitutionQueryParam` have their values replaced by secure strings, on a request to an Approov API domain over `https` only.
+
+* **Keys:** the SDK accepts a key of 1 to 64 characters. We recommend only `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`, so that a key works in a header and in a query. A value that the SDK refuses as a key goes out as the app wrote it.
+* **Values in a header:** a value is substituted only if it is tab and printable ASCII, with no space or tab at either end. A receiver strips that whitespace, so such a value would arrive changed.
+* **Values in a query:** a value is substituted only if the URL carries it unchanged. A value with `&`, `#` or `;` is not used, as it would change the URL. Every occurrence of the parameter in the query is substituted. On iOS 16 and earlier, a value that a URL must percent-encode, such as one with a space, is not used either. Android and iOS 17 and later percent-encode it.
+* **`+` in a query:** it is sent as `+`, and a backend that decodes the query as a form reads it as a space.
+* **A value that is not used** leaves the placeholder as the app wrote it, and the service layer logs a warning with the header or parameter name, never the value. Such a value is still available through `fetchSecureString`.
 
 ## Message Signing
 
@@ -222,12 +232,21 @@ await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: true, 
 // Account message signing instead of the install key:
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { signature: 'account' });
 
+// The install and the account signature, with decisions that never stop a request:
+await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.ALWAYS_PROCEED, { signature: 'both' });
+
 // Turn signing back off (forward unsigned), or restore the unsigned default mutator:
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: false });
 await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.DEFAULT);
 ```
 
 `signature` is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT` (which restores the unsigned default mutator). The behaviour is identical on Android and iOS.
+
+With `'both'`, the `Signature` and `Signature-Input` headers have two members, `install` and `account`. If one signature is not available, the service layer sends the request with the other one. If no signature is available, it sends the request unsigned. The service layer logs a missing install or account signature as a warning once per process. It logs a request sent unsigned as an error once per process. It logs later occurrences at debug level.
+
+The `created` and `expires` times of a signature come from the Approov servers' clock. See [getServerAdjustedCurrentTimeMS](REFERENCE.md#getserveradjustedcurrenttimems). If the server time is not available, they come from the device clock.
+
+Do not write a default port (`:443` for `https`, `:80` for `http`) in your request URLs. On iOS, URLSession sends it, and the signed `@target-uri` keeps it. A backend or edge that drops the default port then cannot rebuild the signed value. On Android, OkHttp removes the default port from the URL, so the signed value does not have it. A port that is not the default, such as `:8443`, is fine. The signed `@target-uri` never has the user info or the `#fragment`, as they are never sent.
 
 For the failure-status mask, the security warning on masking `MITM_DETECTED`/`REJECTED`, and how a proceeding request reports its status to the backend, see the [Approov Service Mutator](#approov-service-mutator) section below. Reach for a native `ApproovServiceMutator` (the platform examples further down) only when you need fully custom per-request logic.
 
@@ -257,21 +276,9 @@ To enable this feature:
 ApproovService.setUseApproovStatusIfNoToken(true);
 ```
 
-When enabled, the `Approov-Token` header is populated with the status string (with the configured prefix) only when the mutator allows the request to proceed without a token (for example, default `NO_APPROOV_SERVICE` handling, or custom mutator overrides). If the mutator blocks the request, no outbound request is made.
+When enabled, the `Approov-Token` header is populated with the status string (with the configured prefix) only when the mutator allows the request to proceed without a token (for example, default `NO_APPROOV_SERVICE` handling, or custom mutator overrides). If the mutator blocks the request, no outbound request is made. With this option on, the default mutator also lets `NO_NETWORK`, `POOR_NETWORK` and `MITM_DETECTED` proceed. With the option off, a request that proceeds after a failed token fetch has an empty token header (only the prefix).
 
-> ⚠️ **The status string differs between platforms.** Android emits the SDK enum name, iOS emits the
-> SDK's human-readable description:
->
-> | Condition | Android | iOS |
-> |---|---|---|
-> | MITM detected on the Approov channel | `MITM_DETECTED` | `MITM detected` |
->
-> Android uses `TokenFetchStatus.toString()` (the enum name, matching the okhttp and retrofit
-> layers); iOS uses `stringFromApproovTokenFetchStatus`, which returns prose. A backend that matches
-> the Android spelling exactly will therefore **not** match traffic from iOS. Until this is
-> normalised, either match case-insensitively ignoring separators, or map both forms at the backend.
-> Verified on device/simulator: an iOS request that proceeded under a `MITM_DETECTED` policy arrived
-> with `approov-token: MITM detected`.
+The status string is the SDK status name on Android and iOS, for example `Approov-Token: MITM_DETECTED`.
 
 ## Using `fetchWithApproov` (Alternative to Swizzling)
 
@@ -319,11 +326,12 @@ The table below covers only the statuses relevant to the network interceptor pat
 | Approov Fetch Status | Action | Result |
 | :--- | :--- | :--- |
 | **Success** | Proceed | The request is sent with the `Approov-Token` header populated with the signed JWT. |
-| **No Network / Poor Network / MITM Detected** | Fail (temporary) | `fetch()` rejects with `TypeError: Network request failed`. The request should be retried. |
+| **No Network / Poor Network / MITM Detected** | Fail (temporary) | `fetch()` rejects with `TypeError: Network request failed`. The request should be retried. If `setUseApproovStatusIfNoToken(true)` is enabled, the request proceeds with the fetch status string in the `Approov-Token` header. |
 | **No Approov Service** | Proceed | The request is sent with an **empty** `Approov-Token` header (or carries the fetch status string if `setUseApproovStatusIfNoToken(true)` is enabled). |
-| **Unknown URL / Unprotected URL** | Proceed (unmodified) | The request is forwarded as-is with **no** `Approov-Token` header added. The URL is not registered under Approov protection. |
+| **Unknown URL** | Proceed (unmodified) | The request is forwarded as-is with **no** `Approov-Token` header added. The URL is not registered under Approov protection. |
+| **Unprotected URL** | Proceed (no token) | The domain was added with `approov api -add <domain> -noApproovToken`. The request is sent with **no** `Approov-Token` header, and its secure strings are substituted. |
 
-> **Note:** `REJECTION` statuses are only relevant to explicit `precheck()` calls, not to the interceptor path.
+> **Note:** `REJECTION` statuses do not apply to the interceptor path.
 
 ---
 
@@ -353,11 +361,11 @@ await ApproovService.setServiceMutatorType(ApproovService.MutatorPreset.PROCEED_
 | Preset | Effect |
 | :--- | :--- |
 | `DEFAULT` | Restore the built-in default mutator (the standard behaviour described under *Default Behavior* above). Requests are forwarded unsigned. |
-| `ALWAYS_PROCEED` | Proceed on every **maskable** failure status — includes `MITM_DETECTED` and `REJECTED` (read the warning below). Note: any status with no proceed bit still blocks even under this preset; on iOS this applies to `notInitialized`/`badKey`/`badPayload`. |
+| `ALWAYS_PROCEED` | Proceed on every failure status, including `MITM_DETECTED` and `REJECTED` (read the warning below) and any status that has no proceed bit. A token fetch status never blocks the request. A pinning failure still stops the connection. |
 | `PROCEED_IF_UNAVAILABLE` | Proceed only when the Approov service itself is unavailable (`NO_APPROOV_SERVICE`). Note this is not the offline case: a device without connectivity yields `NO_NETWORK`, which this preset blocks — add `ReturnDecision.NO_NETWORK` to the mask if you also want to tolerate offline devices. |
-| `PROCEED_DEV_CLEARTEXT` | Proceed on `BAD_URL` (non-`https` traffic, e.g. Metro dev servers); the request still runs through the Approov pipeline. Development only. |
+| `PROCEED_DEV_CLEARTEXT` | Proceed on `BAD_URL` (non-`https` traffic, e.g. Metro dev servers). The request goes out as the app wrote it, with no Approov header and no signature. Development only. |
 
-**What "proceed" sends on a failure status.** On any tolerated failure status nothing Approov-derived is available: there is no Approov token (it is only added on `SUCCESS`), and no substituted secrets or API keys (each substitution requires its own fetch from the Approov service, which just failed). Proceeding therefore never leaks credentials — the request goes out without them. The only difference from the default mutator's behaviour on `NO_APPROOV_SERVICE` (which forwards the raw request untouched) is that a proceeding policy mutator still runs the request pipeline, so HTTP Message Signing with the local install key is still applied (unless `{ sign: false }`).
+**What "proceed" sends on a failure status.** A request that proceeds after a failed token fetch has no Approov token and no secure strings. The token header holds only the prefix, or the status name with `setUseApproovStatusIfNoToken(true)`. The trace ID header is added when the SDK gives a trace ID. Every placeholder stays as the app wrote it. The default mutator sends the request unsigned, while a policy mutator installed with `setServiceMutatorType` also signs it, unless you pass `{ sign: false }`. A request to a host that is not an Approov API domain goes out unchanged. A `BAD_URL` request, or any request that is not `https`, goes out exactly as the app wrote it, with no token header, no trace header and no signature.
 
 **Full control: build a raw bitmask.**
 
@@ -370,11 +378,11 @@ await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE | RD.BAD_URL);
 await ApproovService.setServiceMutatorType(RD.NO_APPROOV_SERVICE, { sign: false });
 ```
 
-`ApproovService.ReturnDecision` exposes one bit flag per maskable failure status: `NO_APPROOV_SERVICE`, `BAD_URL`, `MITM_DETECTED`, `NO_NETWORK`, `POOR_NETWORK`, `REJECTED`, `UNKNOWN_KEY`, `INTERNAL_ERROR`, `NO_NETWORK_PERMISSION`, `MISSING_LIB_DEPENDENCY`, and `DISABLED`. Only these **failure** statuses are maskable. `SUCCESS` always proceeds (with the signed token added), and `UNKNOWN_URL` / `UNPROTECTED_URL` always proceed unmodified (forwarded without a token); those three are never maskable and are not exposed as flags.
+`ApproovService.ReturnDecision` exposes one bit flag per maskable failure status: `NO_APPROOV_SERVICE`, `BAD_URL`, `MITM_DETECTED`, `NO_NETWORK`, `POOR_NETWORK`, `REJECTED`, `UNKNOWN_KEY`, `INTERNAL_ERROR`, `NO_NETWORK_PERMISSION`, `MISSING_LIB_DEPENDENCY`, and `DISABLED`. Only these **failure** statuses are maskable. `SUCCESS` always proceeds (with the signed token added), `UNKNOWN_URL` always proceeds unmodified, and `UNPROTECTED_URL` always proceeds without a token, with its secure strings substituted. Those three are never maskable and are not exposed as flags.
 
 > ⚠️ **Security warning.** The mask decides which failures the app will *tolerate*. Putting **`MITM_DETECTED`** or **`REJECTED`** in the mask removes Approov's protection for those cases: the request proceeds **without proof of attestation** (no valid Approov token). Masking `MITM_DETECTED` lets a request the SDK reports as man-in-the-middle intercepted go out anyway; masking `REJECTED` lets a request from an app that failed attestation (tampered, repackaged, or running in a compromised environment) go out anyway. Most apps should use the named presets. Reach for the raw `ReturnDecision` bitmask only deliberately, and **never** ship `MITM_DETECTED` or `REJECTED` in a production mask unless you fully intend to accept that risk.
 
-**Reporting the status to your backend.** When a failure status is in the mask, the request proceeds. If you also enable `ApproovService.setUseApproovStatusIfNoToken(true)`, the fetch-status string is written into the token header so the backend can see why no real token was sent; otherwise the token header is emitted empty. **The exact string differs per platform** — see [Use Approov Status as Token](#use-approov-status-as-token) — so match on it loosely or normalise it at your backend.
+**Reporting the status to your backend.** When a failure status is in the mask, the request proceeds. If you also enable `ApproovService.setUseApproovStatusIfNoToken(true)`, the fetch-status string is written into the token header so the backend can see why no real token was sent; otherwise the token header is emitted empty. The string is the SDK status name, such as `MITM_DETECTED`, on both platforms. See [Use Approov Status as Token](#use-approov-status-as-token).
 
 ```javascript
 ApproovService.setUseApproovStatusIfNoToken(true);
@@ -384,7 +392,7 @@ ApproovService.setUseApproovStatusIfNoToken(true);
 
 **Signing.** `options.sign` defaults to `true`, so a policy mutator installed with `setServiceMutatorType` applies HTTP Message Signing. This is the opt-in route: the out-of-box default does not sign. Pass `{ sign: false }` to proceed per the mask and send the request **unsigned**, for apps that sign elsewhere or must not double-sign. `sign` is ignored for `MutatorPreset.DEFAULT`, which restores the unsigned default mutator.
 
-**Signature type.** `options.signature` selects which HTTP Message Signature the installed mutator produces: `'install'` (the default, the per-installation Secure Enclave/TEE key, strong non-repudiation) or `'account'` (the shared account HMAC-SHA256 key delivered on a successful attestation). It is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT`. See [Enabling message signing from JavaScript](#enabling-message-signing-from-javascript-no-native-code) for worked examples.
+**Signature type.** `options.signature` selects which HTTP Message Signature the installed mutator produces: `'install'` (the default, the per-installation Secure Enclave/TEE key, strong non-repudiation), `'account'` (the shared account HMAC-SHA256 key delivered on a successful attestation), or `'both'` (the install and the account signature). It is ignored when `sign` is `false` and for `MutatorPreset.DEFAULT`. See [Enabling message signing from JavaScript](#enabling-message-signing-from-javascript-no-native-code) for worked examples.
 
 ```javascript
 const RD = ApproovService.ReturnDecision;
@@ -448,7 +456,7 @@ To send the failure reason in the token header when the request is allowed to co
 ApproovService.setUseApproovStatusIfNoToken(true);
 ```
 
-With that setting enabled, the service layer places the failure status string into the configured token header. **The format is not the same on both platforms:** Android sends the SDK enum name (`Approov-Token: MITM_DETECTED`), while iOS sends the SDK's human-readable description (`Approov-Token: MITM detected`). See [Use Approov Status as Token](#use-approov-status-as-token).
+With that setting enabled, the service layer places the failure status string into the configured token header. The value is the SDK status name on both platforms, for example `Approov-Token: MITM_DETECTED`. See [Use Approov Status as Token](#use-approov-status-as-token).
 
 
 ### Android Implementation (Java)
@@ -487,18 +495,14 @@ public class ProceedOnSelectedStatusesMutator extends ApproovDefaultMessageSigni
 }
 ```
 
-Register it before React Native networking starts:
+Install the mutator after each successful `initialize()`, because `initialize()` puts the default mutator back. For example, call this code from a method of your own native module that your JavaScript calls after `await ApproovService.initialize(...)`, or from the `onInitialized` callback of `ApproovProvider`.
 
 ```java
-import android.app.Application;
-
 import io.approov.reactnative.ApproovService;
 
-public class MainApplication extends Application {
-    @Override
-    public void onCreate() {
-        super.onCreate();
-
+public final class ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    public static void install() {
         ApproovService.setServiceMutator(new ProceedOnSelectedStatusesMutator());
     }
 }
@@ -539,17 +543,15 @@ final class ProceedOnSelectedStatusesMutator: ApproovServiceMutator {
 }
 ```
 
-Register it during app startup:
+Install it after each successful `initialize()`, as on Android:
 
 ```swift
 import approov_service_react_native
 
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+enum ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    static func install() {
         ApproovServiceMutatorBridge.shared.serviceMutator = ProceedOnSelectedStatusesMutator()
-        return true
     }
 }
 ```
@@ -563,9 +565,29 @@ await ApproovService.initialize('<your-config-string>');
 ApproovService.setUseApproovStatusIfNoToken(true);
 ```
 
+### Standard Mutators and the Combined Signer
+
+The native standard mutators give named decisions. `CLOSE_FAILURE` is the default decisions (`DEFAULT` is the same mutator). `ALWAYS_PROCEED` never stops a request on a token fetch status. Neither signs requests.
+
+The combined signer adds the install and the account signature, and makes the decisions of the mutator that you give it. It is the native equivalent of `setServiceMutatorType(mask, { signature: 'both' })`. Install it after initialization, as with any native mutator.
+
+```java
+// Android
+ApproovService.setServiceMutator(
+    ApproovDefaultMessageSigning.combined(ApproovServiceMutator.ALWAYS_PROCEED));
+```
+
+```swift
+// iOS
+ApproovServiceMutatorBridge.shared.serviceMutator =
+    ApproovDefaultMessageSigning.combined(decisions: .ALWAYS_PROCEED)
+```
+
+`combined()` with no argument makes the default decisions.
+
 ### Customizing Mutators with Message Signing
 
-Since `ApproovDefaultMessageSigning` is the default mutator, you must ensure that your custom mutator continues to invoke the message signer. If you want custom logic (like enforcing tokens), you pass the message signer into your custom mutator so they compose together.
+The default mutator does not sign requests. To make your own decisions and sign the requests too, pass the message signer into your custom mutator so they compose together. For the standard decisions, `ApproovDefaultMessageSigning.combined` does this for you (see above).
 
 Below are examples of how to implement and register a custom mutator that enforces tokens and simultaneously preserves message signing.
 
@@ -576,70 +598,59 @@ On Android, create a class implementing `io.approov.reactnative.ApproovServiceMu
 ```java
 package com.yourcompany.yourapp;
 
+import com.criticalblue.approovsdk.Approov;
+
+import io.approov.reactnative.ApproovException;
+import io.approov.reactnative.ApproovRequestMutations;
+import io.approov.reactnative.ApproovService;
 import io.approov.reactnative.ApproovServiceMutator;
-import io.approov.reactnative.ApproovServiceMutatorDefault;
-import com.approov.service.ApproovService;
-import com.approov.service.TokenFetchResult;
 import okhttp3.Request;
-import java.io.IOException;
 
 public class EnforceTokenMutator implements ApproovServiceMutator {
-    
-    private ApproovServiceMutator signer;
+
+    private final ApproovServiceMutator signer;
 
     public EnforceTokenMutator(ApproovServiceMutator signer) {
         this.signer = signer;
     }
 
     @Override
-    public boolean handleInterceptorFetchTokenResult(TokenFetchResult approovResults, String url) throws IOException {
-        if (approovResults.getStatus() == TokenFetchResult.Status.NO_APPROOV_SERVICE) {
-            throw new IOException("Approov service not available. Token required.");
+    public boolean handleInterceptorFetchTokenResult(ApproovService service,
+            Approov.TokenFetchResult approovResults, String url) throws ApproovException {
+        if (approovResults.getStatus() == Approov.TokenFetchStatus.NO_APPROOV_SERVICE) {
+            throw new ApproovException("Approov service not available. Token required.");
         }
-        return ApproovServiceMutatorDefault.getInstance().handleInterceptorFetchTokenResult(approovResults, url);
-    }
-    
-    @Override
-    public boolean handleInterceptorShouldProcessRequest(Request request) throws IOException {
-        return ApproovServiceMutatorDefault.getInstance().handleInterceptorShouldProcessRequest(request);
+        return ApproovServiceMutator.super.handleInterceptorFetchTokenResult(service, approovResults, url);
     }
 
     @Override
-    public Request handleInterceptorProcessedRequest(Request request, ApproovServiceMutator.ApproovRequestMutations changes) throws IOException {
-        // We MUST call the signer here so that message signing still works!
+    public Request handleInterceptorProcessedRequest(ApproovService service, Request request,
+            ApproovRequestMutations changes) throws ApproovException {
+        // call the signer here so that message signing still works
         if (signer != null) {
-            return signer.handleInterceptorProcessedRequest(request, changes);
+            return signer.handleInterceptorProcessedRequest(service, request, changes);
         }
         return request;
     }
 }
 ```
 
-Register this mutator combined with the message signer configuration before initializing your React Native application (e.g., in `MainApplication.java` inside `onCreate`):
+Install the mutator after each successful `initialize()`, because `initialize()` puts the default mutator back. For example, call this code from a method of your own native module that your JavaScript calls after `await ApproovService.initialize(...)`, or from the `onInitialized` callback of `ApproovProvider`.
 
 ```java
-import io.approov.reactnative.ApproovService;
 import io.approov.reactnative.ApproovDefaultMessageSigning;
+import io.approov.reactnative.ApproovService;
 
-public class MainApplication extends Application implements ReactApplication {
-  @Override
-  public void onCreate() {
-    super.onCreate();
-    
-    // 1. Configure the signer natively (or skip if disabling signing)
-    ApproovDefaultMessageSigning.SignatureParametersFactory factory = 
-        ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory();
-    ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning();
-    signer.setDefaultFactory(factory);
+public final class ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    public static void install() {
+        // 1. Configure the signer natively (or skip if disabling signing)
+        ApproovDefaultMessageSigning signer = new ApproovDefaultMessageSigning();
+        signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory());
 
-    // 2. Wrap it with your custom mutator
-    EnforceTokenMutator myMutator = new EnforceTokenMutator(signer);
-
-    // 3. Register custom mutator BEFORE React Native networking starts
-    ApproovService.setServiceMutator(myMutator);
-    
-    // ... remaining React Native init
-  }
+        // 2. Wrap it with your custom mutator, and 3. install it
+        ApproovService.setServiceMutator(new EnforceTokenMutator(signer));
+    }
 }
 ```
 
@@ -683,27 +694,20 @@ class EnforceTokenMutator: ApproovServiceMutator {
 }
 ```
 
-Register your mutator in `AppDelegate.swift` or `AppDelegate.mm`:
+Install your mutator after each successful `initialize()`, as on Android:
 
 ```swift
 import approov_service_react_native
 
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        
+enum ApproovMutatorSetup {
+    // call after each successful ApproovService.initialize()
+    static func install() {
         // 1. Configure the signer natively
-        let factory = ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory()
         let signer = ApproovDefaultMessageSigning()
-        _ = signer.setDefaultFactory(factory)
-        
-        // 2. Wrap it
-        let myMutator = EnforceTokenMutator(signer: signer)
-        
-        // 3. Register it with the React Native Bridge BEFORE React Native init
-        ApproovServiceMutatorBridge.shared.serviceMutator = myMutator
-        
-        return true
+        _ = signer.setDefaultFactory(ApproovDefaultMessageSigning.generateDefaultSignatureParametersFactory())
+
+        // 2. Wrap it, and 3. install it
+        ApproovServiceMutatorBridge.shared.serviceMutator = EnforceTokenMutator(signer: signer)
     }
 }
 ```
@@ -857,7 +861,7 @@ Monitoring and analyzing rejections is a key part of your security strategy. Ide
 #### Why Server-Side Logging is Preferred
 While you can obtain these values directly from the SDK using `ApproovService.getLastARC()`, it is generally safer and more reliable to log them from the server response for several reasons:
 
-1.  **Avoid Misleading Network Events**: On poor network connections, a call to `getLastARC()` can inadvertently trigger a background network event that successfully completes a delayed attestation. This might provide an ARC associated with a *successful* attestation that occurred *after* your original request failed, creating confusing telemetry.
+1.  **Avoid Misleading Results**: `getLastARC()` returns the ARC of the last fetch that the package made. This fetch can be for a different request than the one that your server rejected.
 2.  **Corporate Firewall & MITM Bypass**: If your custom native mutator allows a request to proceed on `MITM_DETECTED` (a common result of corporate firewalls), the request is sent without a token. In this state, `getLastARC()` will not yet have a rejection code available for that specific attempt.
 3.  **Accuracy and Correlation**: Logging the ARC that the server actually observed and used as the basis for rejection ensures perfect correlation in your monitoring dashboards.
 

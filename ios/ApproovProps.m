@@ -26,9 +26,8 @@
 #import "ApproovUtils.h"
 #import <Foundation/Foundation.h>
 
-/// Optional properties specifying behaviors such as prefetch, token headers and
-/// binding. These are read from the Approov.plist file in the root project
-/// directory.
+/// Optional properties specifying behaviors such as token headers and binding.
+/// These are read from the Approov.plist file in the root project directory.
 @interface ApproovProps ()
 
 // dictionary holding the loaded properties

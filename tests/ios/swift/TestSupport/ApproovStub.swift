@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ApproovTokenFetchStatus {
+public enum ApproovTokenFetchStatus: CaseIterable {
     case success
     case unknownURL
     case unprotectedURL
@@ -15,8 +15,8 @@ public enum ApproovTokenFetchStatus {
     case internalError
     // iOS-only statuses that exist in the real Approov SDK. They have no proceed
     // bit in PolicyMutator (they fall through bitFor's default), so the stub must
-    // define them for the non-maskable-blocking test to compile and exercise that
-    // path. Keeping the stub faithful to the shipping enum guards against a test
+    // define them for the tests of statuses without a bit to compile and exercise
+    // that path. Keeping the stub faithful to the shipping enum guards against a test
     // silently binding to a status the real SDK's enum does not match.
     case notInitialized
     case badKey
@@ -38,6 +38,13 @@ public final class ApproovTokenFetchResult {
 }
 
 public enum Approov {
+    // the time getServerAdjustedCurrentTimeMS returns
+    public static var serverAdjustedCurrentTimeMS: Int64 = 0
+
+    public static func getServerAdjustedCurrentTimeMS() -> Int64 {
+        return serverAdjustedCurrentTimeMS
+    }
+
     public static func string(from status: ApproovTokenFetchStatus) -> String {
         switch status {
         case .success:

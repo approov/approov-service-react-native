@@ -64,21 +64,37 @@ public protocol ApproovServiceMutator {
 
     /**
      * Decides how to handle the token fetch result from a call to
-     * Approov.fetchTokenAndWait() from within the interceptor.
+     * Approov.fetchTokenAndWait() from within the interceptor. Return true to
+     * proceed with the Approov headers the status allows: on SUCCESS the token and
+     * trace headers, on a failure status the token header with an empty token (or
+     * the status name if setUseApproovStatusIfNoToken is on) and any trace header,
+     * and none on UNKNOWN_URL or UNPROTECTED_URL. Return false to send the request
+     * with no Approov headers, or throw to abort it. For a failure on a host that is
+     * not an Approov API domain the request is sent untouched whatever this
+     * returns, unless the implementation throws its own error.
      */
     func handleInterceptorFetchTokenResult(_ approovResults: ApproovTokenFetchResult,
                                            url: String) throws -> Bool
 
     /**
      * Decides how to handle the token fetch result while substituting headers
-     * from within the interceptor.
+     * from within the interceptor. Called only for an https request to a
+     * token-protected or secrets-only API. The default substitutes on SUCCESS
+     * and never aborts. When the header is not substituted, the interceptor
+     * writes the status name after any required prefix in place of the
+     * placeholder, except for UNKNOWN_KEY, which leaves the value as written.
+     * Throw to abort the request.
      */
     func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                    header: String) throws -> Bool
 
     /**
      * Decides how to handle the token fetch result while substituting query params
-     * from within the interceptor.
+     * from within the interceptor. Called only for an https request to a
+     * token-protected or secrets-only API. The default substitutes on SUCCESS
+     * and never aborts. When the parameter is not substituted, the interceptor
+     * writes the status name in place of the placeholder, except for
+     * UNKNOWN_KEY, which leaves the value as written. Throw to abort the request.
      */
     func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                        queryKey: String) throws -> Bool
@@ -208,72 +224,39 @@ public extension ApproovServiceMutator {
                                            url: String) throws -> Bool {
         let status = approovResults.status
         switch status {
-        case .success:
+        case .success,
+             .noApproovService:
+            // NO_APPROOV_SERVICE proceeds with an empty token header (or the status) and any trace ID, as
+            // evidence that Approov processing occurred
             return true
+        case .unknownURL,
+             .unprotectedURL:
+            // no Approov headers, as an UNKNOWN_URL host is not added to Approov and an UNPROTECTED_URL
+            // host is a secrets-only API that needs no token
+            return false
         case .noNetwork,
              .poorNetwork,
              .mitmDetected:
-            return false
-        case .noApproovService:
+            // a network failure proceeds if the status is to be sent in the token header instead
             if ApproovService.sharedUseApproovStatusIfNoToken() {
                 return true
             }
-            return false
-        case .unknownURL,
-             .unprotectedURL:
-            return false
+            throw ApproovStandardDecisions.made(.networkingError(message: "Approov token fetch for \(url): " +
+                                                                 Approov.string(from: status)))
         default:
-            throw ApproovServiceError.permanentError(message: "Approov token fetch for \(url): " +
-                                              Approov.string(from: status))
+            throw ApproovStandardDecisions.made(.permanentError(message: "Approov token fetch for \(url): " +
+                                                                Approov.string(from: status)))
         }
     }
 
     func handleInterceptorHeaderSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                    header: String) throws -> Bool {
-        let status = approovResults.status
-        switch status {
-        case .success:
-            return true
-        case .rejected:
-            var reasons: [String] = []
-            reasons = approovResults.rejectionReasons.components(separatedBy: ",")
-            throw ApproovServiceError.rejectionError(message: "Header substitution for \(header): rejected",
-                                              ARC: approovResults.arc,
-                                              rejectionReasons: reasons)
-        case .noNetwork,
-             .poorNetwork,
-             .mitmDetected:
-            return false
-        case .unknownKey:
-            return false
-        default:
-            throw ApproovServiceError.permanentError(message: "Header substitution for \(header): " +
-                                              Approov.string(from: status))
-        }
+        return standardSubstitution(approovResults)
     }
 
     func handleInterceptorQueryParamSubstitutionResult(_ approovResults: ApproovTokenFetchResult,
                                                        queryKey: String) throws -> Bool {
-        let status = approovResults.status
-        switch status {
-        case .success:
-            return true
-        case .rejected:
-            var reasons: [String] = []
-            reasons = approovResults.rejectionReasons.components(separatedBy: ",")
-            throw ApproovServiceError.rejectionError(message: "Query parameter substitution for \(queryKey): rejected",
-                                              ARC: approovResults.arc,
-                                              rejectionReasons: reasons)
-        case .noNetwork,
-             .poorNetwork,
-             .mitmDetected:
-            return false
-        case .unknownKey:
-            return false
-        default:
-            throw ApproovServiceError.permanentError(message: "Query parameter substitution for \(queryKey): " +
-                                              Approov.string(from: status))
-        }
+        return standardSubstitution(approovResults)
     }
 
     func handleInterceptorProcessedRequest(_ request: URLRequest,
@@ -283,6 +266,87 @@ public extension ApproovServiceMutator {
 
     func handlePinningShouldProcessRequest(_ request: URLRequest) -> Bool {
         return true
+    }
+}
+
+/**
+ * Decides a secure string substitution for the standard mutators: substitute on SUCCESS only. It never
+ * aborts a request because of a secure string. For any other status the interceptor writes the status
+ * name in place of the placeholder, except for UNKNOWN_KEY, which leaves the value as written.
+ *
+ * - Parameter approovResults: the secure string fetch result.
+ * - Returns: true to substitute, false to skip the substitution.
+ */
+func standardSubstitution(_ approovResults: ApproovTokenFetchResult) -> Bool {
+    return approovResults.status == .success
+}
+
+// the standard mutators are static members constrained to their concrete type, since Swift cannot hold a
+// static on the protocol type, so they can be written as .CLOSE_FAILURE wherever a mutator is expected
+public extension ApproovServiceMutator where Self == ApproovServiceMutatorDefault {
+    // the decisions of the default mutator, which never change
+    static var CLOSE_FAILURE: ApproovServiceMutatorDefault {
+        return ApproovServiceMutatorDefault.shared
+    }
+
+    // the default decisions of the release, declared as the protocol so stored values keep compiling
+    // when it points elsewhere; the Self constraint only lets it be written as .DEFAULT
+    static var DEFAULT: ApproovServiceMutator {
+        return ApproovServiceMutatorDefault.shared
+    }
+}
+
+// ApproovStandardDecisions records the errors the standard decisions throw during one hook call, so that
+// they can be told apart from an error the app's own code threw, also when a custom mutator inherits or
+// calls them. A hook is called synchronously, so the record is kept per thread.
+final class ApproovStandardDecisions {
+    // the thread dictionary key of the record of the current hook call
+    private static let key = "io.approov.reactnative.ApproovStandardDecisions"
+
+    // the decisions made in the hook call
+    private var made: [String] = []
+
+    /**
+     * Runs a hook call with this record as the current one on this thread.
+     *
+     * - Parameters:
+     *   - decisions: the record for the call.
+     *   - call: the hook call.
+     * - Returns: the result of the call.
+     * - Throws: any error the call throws.
+     */
+    static func withCurrent<T>(_ decisions: ApproovStandardDecisions, _ call: () throws -> T) rethrows -> T {
+        let dictionary = Thread.current.threadDictionary
+        let previous = dictionary[key]
+        dictionary[key] = decisions
+        defer { dictionary[key] = previous }
+        return try call()
+    }
+
+    /**
+     * Records an error as a standard decision made in the current hook call. Outside a hook call it is
+     * only returned.
+     *
+     * - Parameter error: the standard decision.
+     * - Returns: the error to be thrown.
+     */
+    static func made(_ error: ApproovServiceError) -> ApproovServiceError {
+        (Thread.current.threadDictionary[key] as? ApproovStandardDecisions)?.made.append(String(reflecting: error))
+        return error
+    }
+
+    /**
+     * Determines whether an error is one of the standard decisions made in this call, with the same case
+     * and values.
+     *
+     * - Parameter error: the error to be checked.
+     * - Returns: true if the error is a standard decision, false otherwise.
+     */
+    func contains(_ error: Error) -> Bool {
+        guard let approovError = error as? ApproovServiceError else {
+            return false
+        }
+        return made.contains(String(reflecting: approovError))
     }
 }
 

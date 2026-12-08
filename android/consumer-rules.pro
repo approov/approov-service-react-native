@@ -3,7 +3,7 @@
 # The Approov SDK AAR ships no R8 rules, and its native library constructs Java objects it
 # looks up by name (for example AttestationServicesResponse(String, byte[], long, int, int)).
 # R8 removes members only native code uses, and initialize() then fails. Keep the whole SDK
-# until the SDK ships its own rules (approov/core-project-approov#807). The SDK references
+# until the SDK ships its own rules. The SDK references
 # Play Integrity and Play services tasks classes that apps without those libraries omit.
 -keep class com.criticalblue.approovsdk.** { *; }
 -dontwarn com.google.android.gms.tasks.OnFailureListener

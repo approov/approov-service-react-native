@@ -5,14 +5,14 @@ The `ApproovService` for React Native emits detailed security and operational lo
 - **iOS**: Logs are written to the unified logging system with `os_log`, as public messages prefixed `ApproovService <LEVEL>: `. INFO and WARN lines use the default log type, so they are kept and shown in Xcode and Console.app without extra settings; ERROR lines use the error type; DEBUG and EXTREME lines use the debug type, which Console.app shows once "Include Debug Messages" is enabled (Xcode shows them while debugging).
 - **Android**: Logs are written to `Logcat` with the matching priority (visible via `adb logcat`).
 
-By default, the log level is set to `INFO`. This provides visibility into key events such as initialization, token prefetching, and pinning enforcement.
+By default, the log level is set to `INFO`. This provides visibility into key events such as initialization and pinning enforcement.
 
 ### One level for every native log line
 
 `setLogLevel` controls every log line the service layer writes on both platforms: all native code logs through one level-gated function per platform (`ApproovService.log` on Android, the `ApproovLog*` functions on iOS, which also pass the level to the Swift sources). `setLogLevel(ApproovService.Log.NONE)` silences the layer completely. The same event is logged at the same level on both platforms:
 
-* **DEBUG**: per-request and per-connection detail, such as `task mutation` / `request mutation` summaries, `intercepting` and `observed dataTask` lines (iOS), a WebSocket upgrade forwarded without Approov processing (Android; WebSockets are not supported), `token for <url>` (the decoded token claims, which include the device ID and the client IP address), header and query parameter substitution, excluded URLs, pin checks per connection, dynamic configuration updates, pins applied per host, and `getDeviceID`.
-* **INFO**: lifecycle events and results, such as initialization (with the device ID), `setDevKey`, prefetch and precheck outcomes, explicit calls such as `fetchToken`, and the first request forwarded in bypass mode (later ones are DEBUG).
+* **DEBUG**: per-request and per-connection detail, such as `task mutation` / `request mutation` summaries, `intercepting` and `observed dataTask` lines (iOS), a WebSocket upgrade forwarded without Approov processing (Android; WebSockets are not supported), `token for <url>` (the URL without its user info, query or fragment, and the decoded token claims, which include the device ID and the client IP address), header and query parameter substitution, excluded URLs, pin checks per connection, dynamic configuration updates, pins applied per host, and `getDeviceID`.
+* **INFO**: lifecycle events and results, such as initialization (with the device ID), `setDevKey` outcomes, explicit calls such as `fetchToken`, and the first request forwarded in bypass mode (later ones are DEBUG).
 * **WARN**: recoverable problems that change behaviour, such as initialization discarding runtime configuration, another SDK's OkHttp factory or custom client builder that could not be read, the first request sent before `initialize()` completed, the first request started on the main thread and forwarded without Approov protection (iOS), a session created with a nil delegate (iOS), and calls to deprecated no-op methods.
 * **ERROR**: failures, such as initialization errors, message signing failures and rejected native calls.
 

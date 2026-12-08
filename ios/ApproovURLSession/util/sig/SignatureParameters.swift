@@ -287,9 +287,7 @@ public class SignatureParameters: CustomStringConvertible {
 	 */
     func addComponentIdentifier(_ identifier: String) -> SignatureParameters {
         let normalizedIdentifier = identifier.starts(with: "@") ? identifier : identifier.lowercased()
-        let stringItem = StringItem(value: normalizedIdentifier, parameters: [:])
-        componentIdentifiers.append(stringItem)
-        return self
+        return addComponentIdentifier(StringItem(value: normalizedIdentifier, parameters: [:]))
     }
 
     /**
@@ -307,9 +305,13 @@ public class SignatureParameters: CustomStringConvertible {
 
     /**
      * Add a component with optional parameters. Field components are assumed to be already set to lowercase.
+     * A component that is already covered with the same parameters is not added again, because RFC 9421
+     * section 2 lets a component appear only once.
      */
     func addComponentIdentifier(_ identifier: StringItem) -> SignatureParameters {
-        componentIdentifiers.append(identifier)
+        if !containsComponentIdentifier(identifier) {
+            componentIdentifiers.append(identifier)
+        }
         return self
     }
 

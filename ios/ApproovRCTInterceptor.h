@@ -85,6 +85,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Validates that pinning is active and logs warnings if not
 + (void)validatePinningIsActive;
 
+/// Returns YES if the interceptor has installed its NSURLSession hooks and none of
+/// them was replaced since. It only reads the hooks: it never installs them again.
++ (BOOL)isInterceptorActive;
+
 /// Returns IMP integrity diagnostics — detects if another SDK has
 /// overwritten our swizzled method implementations
 + (NSDictionary *)getIMPIntegrityDiagnostics;

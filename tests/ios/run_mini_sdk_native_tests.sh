@@ -6,8 +6,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TEST_ROOT="$REPO_ROOT/tests/ios/native-mini-sdk"
 MINI_SDK_ROOT=""
 for candidate in \
-  "$REPO_ROOT/../../core-service-layers-testing/mini-sdk/ios" \
-  "$REPO_ROOT/../core-service-layers-testing/mini-sdk/ios"; do
+  "$REPO_ROOT/../../core-service-layers-testing/mini-sdk-3.7.0/ios" \
+  "$REPO_ROOT/../core-service-layers-testing/mini-sdk-3.7.0/ios"; do
   if [ -d "$candidate" ]; then
     MINI_SDK_ROOT="$(cd "$candidate" && pwd)"
     break

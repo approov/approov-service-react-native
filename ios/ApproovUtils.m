@@ -29,10 +29,17 @@
 // Default log level
 static int sApproovLogLevel = APPROOV_INFO;
 
-static void ApproovLogWithType(os_log_type_t type, NSString *prefix,
+// receives each log line that passes the level gate, with its level, for tests only; the
+// layer never sets it, and no public header declares it, so a test declares it itself
+void (^_Nullable ApproovLogSinkForTesting)(int level, NSString *line) = nil;
+
+static void ApproovLogWithType(int level, os_log_type_t type, NSString *prefix,
                                NSString *fmt, va_list args) {
   NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
   NSString *fullMessage = [NSString stringWithFormat:@"%@%@", prefix, msg];
+  void (^sink)(int, NSString *) = ApproovLogSinkForTesting;
+  if (sink != nil)
+    sink(level, fullMessage);
   os_log_with_type(OS_LOG_DEFAULT, type, "%{public}@", fullMessage);
 }
 
@@ -44,7 +51,7 @@ void ApproovLog(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_INFO) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_DEFAULT, @"ApproovService: ", fmt, vargs);
+    ApproovLogWithType(APPROOV_INFO, OS_LOG_TYPE_DEFAULT, @"ApproovService: ", fmt, vargs);
     va_end(vargs);
   }
 }
@@ -53,7 +60,7 @@ void ApproovLogX(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_EXTREME) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_DEBUG, @"ApproovService EXTREME: ", fmt,
+    ApproovLogWithType(APPROOV_EXTREME, OS_LOG_TYPE_DEBUG, @"ApproovService EXTREME: ", fmt,
                        vargs);
     va_end(vargs);
   }
@@ -63,7 +70,7 @@ void ApproovLogD(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_DEBUG) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_DEBUG, @"ApproovService DEBUG: ", fmt,
+    ApproovLogWithType(APPROOV_DEBUG, OS_LOG_TYPE_DEBUG, @"ApproovService DEBUG: ", fmt,
                        vargs);
     va_end(vargs);
   }
@@ -73,7 +80,7 @@ void ApproovLogI(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_INFO) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_DEFAULT, @"ApproovService INFO: ", fmt, vargs);
+    ApproovLogWithType(APPROOV_INFO, OS_LOG_TYPE_DEFAULT, @"ApproovService INFO: ", fmt, vargs);
     va_end(vargs);
   }
 }
@@ -82,7 +89,7 @@ void ApproovLogW(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_WARN) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_ERROR, @"ApproovService WARN: ", fmt, vargs);
+    ApproovLogWithType(APPROOV_WARN, OS_LOG_TYPE_ERROR, @"ApproovService WARN: ", fmt, vargs);
     va_end(vargs);
   }
 }
@@ -91,7 +98,7 @@ void ApproovLogE(NSString *fmt, ...) {
   if (sApproovLogLevel <= APPROOV_ERROR) {
     va_list vargs;
     va_start(vargs, fmt);
-    ApproovLogWithType(OS_LOG_TYPE_ERROR, @"ApproovService ERROR: ", fmt,
+    ApproovLogWithType(APPROOV_ERROR, OS_LOG_TYPE_ERROR, @"ApproovService ERROR: ", fmt,
                        vargs);
     va_end(vargs);
   }

@@ -36,7 +36,8 @@
       stringWithFormat:@"mockhttps://example.com/%@?code=%ld&msg=%@", path, code,
                        [msg urlEncode]];
   NSURL *url = [NSURL URLWithString:urlString];
-  ApproovLogD(@"mocked URL: %@: %@", url, urlString);
+  // the message is not logged, as it can be a custom mutator's error text
+  ApproovLogD(@"mocked URL: mockhttps://example.com/%@ code %ld", path, (long)code);
   return url;
 }
 

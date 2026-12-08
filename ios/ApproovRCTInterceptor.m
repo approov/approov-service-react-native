@@ -764,14 +764,13 @@ static NSUInteger ApproovApproximateStringBytes(NSString *value) {
       finalRequest ? [finalRequest valueForHTTPHeaderField:traceIDHeader]
                    : traceAfterIntercept;
 
-  ApproovLogD(@"task mutation [%@] %@ token=%@->%@->%@ trace=%@->%@ action=%ld "
-              @"message=%@",
+  // the result message is not logged, as it can be a custom mutator's error text
+  ApproovLogD(@"task mutation [%@] %@ token=%@->%@->%@ trace=%@->%@ action=%ld",
               taskType, [ApproovService loggableURL:request.URL], [self headerStateForValue:tokenBefore],
               [self headerStateForValue:tokenAfterIntercept],
               [self headerStateForValue:tokenAfterMutator],
               [self headerStateForValue:traceAfterIntercept],
-              [self headerStateForValue:traceAfterMutator], (long)result.action,
-              result.message);
+              [self headerStateForValue:traceAfterMutator], (long)result.action);
 
   if (finalRequest != nil) {
     return [ApproovInterceptorResult createWithRequest:finalRequest

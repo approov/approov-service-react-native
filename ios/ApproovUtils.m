@@ -29,7 +29,8 @@
 // Default log level
 static int sApproovLogLevel = APPROOV_INFO;
 
-// receives each log line that passes the level gate, with its level, for tests only
+// receives each log line that passes the level gate, with its level, for tests only; the
+// layer never sets it, and no public header declares it, so a test declares it itself
 void (^_Nullable ApproovLogSinkForTesting)(int level, NSString *line) = nil;
 
 static void ApproovLogWithType(int level, os_log_type_t type, NSString *prefix,

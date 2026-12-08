@@ -11,6 +11,9 @@
 #import "ios/ApproovRCTInterceptor.h"
 #import "ios/ApproovService.h"
 
+// the test-only log sink of ApproovUtils.m, which no public header declares
+extern void (^_Nullable ApproovLogSinkForTesting)(int level, NSString *line);
+
 extern BOOL isInitialized;
 extern BOOL useApproovStatusIfNoToken;
 extern BOOL suppressLoggingUnknownURL;

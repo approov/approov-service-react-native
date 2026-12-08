@@ -40,10 +40,6 @@ NS_ASSUME_NONNULL_BEGIN
 int getApproovLogLevel(void);
 void setApproovLogLevel(int level);
 
-// Receives each log line that passes the level gate, with its level, for tests
-// only. The layer never sets it.
-extern void (^_Nullable ApproovLogSinkForTesting)(int level, NSString *line);
-
 // logging functions at various log levels
 void ApproovLog(NSString *fmt, ...);
 void ApproovLogX(NSString *fmt, ...);

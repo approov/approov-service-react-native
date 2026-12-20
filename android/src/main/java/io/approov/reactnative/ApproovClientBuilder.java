@@ -109,6 +109,9 @@ public class ApproovClientBuilder implements CustomClientBuilder, ApproovService
     @Override
     public void apply(OkHttpClient.Builder builder) {
         // Add the cache before the wrapped builder runs, so a cache set there takes its place.
+        // The marker is the only test: a builder does not show its cache, and reading the
+        // NetworkingModule's client here can block on React Native's module lock, because
+        // this hook also runs while a module is being created.
         File cacheDirectory = httpCacheDirectory;
         if ((builder != null) && (cacheDirectory != null)
                 && builder.interceptors().contains(ApproovService.ReactNativeDefaultClientMarker.INSTANCE))

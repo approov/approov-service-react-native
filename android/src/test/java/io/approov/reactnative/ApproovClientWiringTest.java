@@ -55,6 +55,12 @@ public class ApproovClientWiringTest {
         field(NetworkingModule.class, "customClientBuilder", "mCustomClientBuilder").set(null, null);
         field(OkHttpClientProvider.class, "factory", "sFactory").set(null, null);
         field(OkHttpClientProvider.class, "client", "sClient").set(null, null);
+        // the HTTP cache is one per process; each test starts without it
+        Field httpCache = field(ApproovService.class, "httpCache");
+        Cache cache = (Cache) httpCache.get(null);
+        if (cache != null)
+            cache.close();
+        httpCache.set(null, null);
     }
 
     @Before
@@ -189,12 +195,28 @@ public class ApproovClientWiringTest {
     }
 
     @Test
+    public void aReloadKeepsOneHttpCacheAndTheRetiredHookAddsNone() throws Exception {
+        serviceWithCacheDirectory();
+        Object retiredHook = field(NetworkingModule.class, "customClientBuilder", "mCustomClientBuilder").get(null);
+        Cache cache = requestBuilder().build().cache();
+
+        // a React Native reload creates a new service, which retires the hook of the old one
+        new ApproovService(context);
+
+        assertSame(cache, requestBuilder().build().cache());
+        OkHttpClient.Builder builder = OkHttpClientProvider.createClient().newBuilder();
+        ((com.facebook.react.modules.network.CustomClientBuilder) retiredHook).apply(builder);
+        assertNull(builder.build().cache());
+    }
+
+    @Test
     public void anHttpCacheFromAnEarlierCustomClientBuilderStays() throws Exception {
         Cache own = new Cache(Files.createTempDirectory("own-cache-test").toFile(), 1024);
         NetworkingModule.setCustomClientBuilder(builder -> builder.cache(own));
         serviceWithCacheDirectory();
 
         assertSame(own, requestBuilder().build().cache());
+        own.close();
     }
 
     @Test

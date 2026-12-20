@@ -1045,6 +1045,7 @@ public class ApproovService extends ReactContextBaseJavaModule {
      * instance for the process, because OkHttp does not allow two on one directory.
      */
     static synchronized Cache sharedHttpCache(File directory) {
+        // the directory of the first call is used: there is one app cache directory per process
         if (httpCache == null)
             httpCache = new Cache(directory, HTTP_CACHE_SIZE);
         return httpCache;

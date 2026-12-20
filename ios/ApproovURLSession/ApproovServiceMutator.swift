@@ -15,6 +15,9 @@
 // THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import Approov
+#if SWIFT_PACKAGE
+internal import ApproovServiceInterface
+#endif
 import Foundation
 
 /**

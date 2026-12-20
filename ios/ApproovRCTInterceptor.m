@@ -30,7 +30,9 @@
 #import <React/RCTBridgeModule.h>
 
 // Import the auto-generated Swift header for the bridge module
-#if __has_include(                                                             \
+#if SWIFT_PACKAGE
+@import approov_service_react_native;
+#elif __has_include(                                                             \
     <approov_service_react_native/approov_service_react_native-Swift.h>)
 #import <approov_service_react_native/approov_service_react_native-Swift.h>
 #elif __has_include("approov_service_react_native-Swift.h")

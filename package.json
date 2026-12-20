@@ -30,6 +30,9 @@
   "licenseFilename": "LICENSE",
   "readmeFilename": "README.md",
   "main": "index.js",
+  "swiftpmConfig": {
+    "name": "approov_service_react_native"
+  },
   "typings": "index",
   "peerDependencies": {
     "react": ">=19.0.0",

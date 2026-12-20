@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Fixed: HTTP cache for `fetch()` (Android)**: React Native gives the client of its `NetworkingModule` a 10 MB HTTP cache. The client from the Approov factory had none, so no `fetch()` response came from the cache and no request was revalidated. A `fetch()` request now has an HTTP cache of the same size, in the `approov-http-cache` directory of the app cache. Other clients from the factory, such as the image pipeline, still have no cache, as in React Native. A client from another SDK's factory keeps its settings, and a cache set by an earlier custom client builder stays.
 - **Fixed: Swift Package Manager (iOS)**: the package now works with React Native's SwiftPM autolinking, for React Native 0.88 or later, iOS 15 or later and Swift 6.0 or later. The mutators and the message signing stay in the module `approov_service_react_native`. The Objective-C classes are in `approov_service_react_native_objc`. The CocoaPods build does not change.
 
 ## [3.7.0] - 2026-12-08

@@ -25,7 +25,7 @@ let package = Package(
         // Approov native SDK, with the same range as in the podspec
         .package(url: "https://github.com/approov/approov-ios-sdk.git", .upToNextMinor(from: "3.7.0")),
         // Structured headers
-        .package(url: "https://github.com/apple/swift-http-structured-headers.git", from: "1.4.0")
+        .package(url: "https://github.com/apple/swift-http-structured-headers.git", .upToNextMinor(from: "1.4.0"))
     ],
     targets: [
         // SwiftPM does not allow two languages in one target. The Objective-C target depends on the

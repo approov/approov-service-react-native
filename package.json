@@ -47,7 +47,14 @@
     "typescript": ">=5.5.4"
   },
   "overrides": {
-    "image-size": "^2.0.3"
+    "image-size": "^2.0.3",
+    "glob": {
+      ".": "^14.0.6",
+      "minimatch": "^11.0.16"
+    },
+    "test-exclude": {
+      "minimatch": "^11.0.16"
+    }
   },
   "scripts": {
     "start": "echo \"*** This package is not runnable. *** To get started, run: npx @approov/react-native-approov:\n\" && npx @approov/react-native-approov; exit 0",

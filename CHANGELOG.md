@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.7.1] - 2026-12-21
 
 - **Fixed: Swift Package Manager (iOS)**: the package now works with React Native's SwiftPM autolinking, for React Native 0.88 or later, iOS 15 or later and Swift 6.0 or later. The mutators and the message signing stay in the module `approov_service_react_native`. The Objective-C classes are in `approov_service_react_native_objc`. The CocoaPods build does not change.
 

@@ -37,7 +37,7 @@ expo install @approov/approov-service-react-native
 
 ## Manifest / Project Changes
 
-If your iOS app uses React Native's Swift Package Manager support (React Native 0.88 or later) instead of CocoaPods, it gets the Approov iOS SDK automatically. Skip the Podfile and config plugin changes below.
+If your iOS app uses React Native's Swift Package Manager support (React Native 0.88 or later) instead of CocoaPods, it gets the Approov iOS SDK automatically. This needs iOS 15 or later and Swift 6.0 or later. With CocoaPods, the minimum is iOS 12. Skip the Podfile and config plugin changes below.
 
 With CocoaPods you must install [pod](https://cocoapods.org/) dependencies. The package needs the Approov iOS SDK 3.7.0, which is not on the CocoaPods trunk. Add this line to your app target in `ios/Podfile`:
 

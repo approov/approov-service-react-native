@@ -1,6 +1,8 @@
 package io.approov.reactnative;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -13,9 +15,12 @@ import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.modules.network.NetworkingModule;
 import com.facebook.react.modules.network.OkHttpClientProvider;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 
+import okhttp3.Cache;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
 
@@ -50,6 +55,12 @@ public class ApproovClientWiringTest {
         field(NetworkingModule.class, "customClientBuilder", "mCustomClientBuilder").set(null, null);
         field(OkHttpClientProvider.class, "factory", "sFactory").set(null, null);
         field(OkHttpClientProvider.class, "client", "sClient").set(null, null);
+        // the HTTP cache is one per process; each test starts without it
+        Field httpCache = field(ApproovService.class, "httpCache");
+        Cache cache = (Cache) httpCache.get(null);
+        if (cache != null)
+            cache.close();
+        httpCache.set(null, null);
     }
 
     @Before
@@ -117,6 +128,95 @@ public class ApproovClientWiringTest {
             Thread.sleep(20);
         }
         assertTrue("nothing may keep the replaced service (and its ReactContext) alive", old[0].get() == null);
+    }
+
+    // the builder a fetch() request runs through: the NetworkingModule's client from the
+    // installed factory, then the registered per-request hook
+    private static OkHttpClient.Builder requestBuilder() throws Exception {
+        OkHttpClient.Builder builder = OkHttpClientProvider.createClient().newBuilder();
+        Object hook = field(NetworkingModule.class, "customClientBuilder", "mCustomClientBuilder").get(null);
+        ((com.facebook.react.modules.network.CustomClientBuilder) hook).apply(builder);
+        return builder;
+    }
+
+    private ApproovService serviceWithCacheDirectory() throws Exception {
+        File cacheDirectory = Files.createTempDirectory("approov-cache-test").toFile();
+        cacheDirectory.deleteOnExit();
+        when(context.getApplicationContext()).thenReturn(context);
+        when(context.getCacheDir()).thenReturn(cacheDirectory);
+        return new ApproovService(context);
+    }
+
+    @Test
+    public void fetchRequestsGetAnHttpCacheWhenTheClientIsTheReactNativeDefault() throws Exception {
+        serviceWithCacheDirectory();
+
+        Cache cache = requestBuilder().build().cache();
+
+        assertNotNull("a fetch() request must have the HTTP cache React Native gives it", cache);
+        assertEquals(10L * 1024 * 1024, cache.maxSize());
+        assertSame("one Cache instance for all requests", cache, requestBuilder().build().cache());
+        assertNull("only fetch() requests get the cache, as in React Native",
+                OkHttpClientProvider.createClient().cache());
+    }
+
+    @Test
+    public void aSecondFetchOfACacheableResponseDoesNotReachTheServer() throws Exception {
+        serviceWithCacheDirectory();
+        OkHttpClient.Builder builder = requestBuilder();
+        // leave out the Approov layers, which need an initialized SDK
+        builder.interceptors().removeIf(ApproovClientBuilder::isApproovInterceptor);
+        builder.networkInterceptors().removeIf(ApproovClientBuilder::isApproovInterceptor);
+        OkHttpClient client = builder.build();
+
+        try (okhttp3.mockwebserver.MockWebServer server = new okhttp3.mockwebserver.MockWebServer()) {
+            server.enqueue(new okhttp3.mockwebserver.MockResponse()
+                    .setHeader("Cache-Control", "max-age=60").setBody("cached"));
+            server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody("from the server again"));
+            server.start();
+            okhttp3.Request request = new okhttp3.Request.Builder().url(server.url("/resource")).build();
+
+            for (int i = 0; i < 2; i++) {
+                try (okhttp3.Response response = client.newCall(request).execute()) {
+                    assertEquals("cached", response.body().string());
+                }
+            }
+
+            assertEquals(1, server.getRequestCount());
+        }
+    }
+
+    @Test
+    public void fetchRequestsGetNoHttpCacheWhenAnotherFactoryBuiltTheClient() throws Exception {
+        OkHttpClientProvider.setOkHttpClientFactory(() -> new OkHttpClient.Builder().build());
+        serviceWithCacheDirectory();
+
+        assertNull("a client from the app's own factory keeps its settings", requestBuilder().build().cache());
+    }
+
+    @Test
+    public void aReloadKeepsOneHttpCacheAndTheRetiredHookAddsNone() throws Exception {
+        serviceWithCacheDirectory();
+        Object retiredHook = field(NetworkingModule.class, "customClientBuilder", "mCustomClientBuilder").get(null);
+        Cache cache = requestBuilder().build().cache();
+
+        // a React Native reload creates a new service, which retires the hook of the old one
+        new ApproovService(context);
+
+        assertSame(cache, requestBuilder().build().cache());
+        OkHttpClient.Builder builder = OkHttpClientProvider.createClient().newBuilder();
+        ((com.facebook.react.modules.network.CustomClientBuilder) retiredHook).apply(builder);
+        assertNull(builder.build().cache());
+    }
+
+    @Test
+    public void anHttpCacheFromAnEarlierCustomClientBuilderStays() throws Exception {
+        Cache own = new Cache(Files.createTempDirectory("own-cache-test").toFile(), 1024);
+        NetworkingModule.setCustomClientBuilder(builder -> builder.cache(own));
+        serviceWithCacheDirectory();
+
+        assertSame(own, requestBuilder().build().cache());
+        own.close();
     }
 
     @Test

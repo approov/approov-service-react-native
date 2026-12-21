@@ -44,6 +44,7 @@ import com.facebook.react.modules.network.CookieJarContainer;
 import com.facebook.react.modules.network.CustomClientBuilder;
 import com.facebook.react.modules.network.ReactCookieJarContainer;
 
+import okhttp3.Cache;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Interceptor;
@@ -58,6 +59,7 @@ import org.json.JSONObject;
 import org.json.JSONException;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -820,6 +822,11 @@ public class ApproovService extends ReactContextBaseJavaModule {
                 log(LOG_DEBUG, TAG, "found existing custom client builder: " + previousBuilder.getClass().getName());
             ApproovClientBuilder hookBuilder = ApproovClientBuilder.wrapping(this, previousBuilder);
 
+            // React Native gives the NetworkingModule client an HTTP cache, but a client from
+            // our factory has none. This hook runs only for NetworkingModule requests, so it
+            // is the place to add the cache back without giving one to other clients.
+            hookBuilder.setHttpCacheDirectory(httpCacheDirectory(getReactApplicationContext()));
+
             // React Native 0.76 and later declare this as a public static method taking the
             // top-level CustomClientBuilder, which ApproovClientBuilder implements.
             NetworkingModule.setCustomClientBuilder(hookBuilder);
@@ -995,6 +1002,55 @@ public class ApproovService extends ReactContextBaseJavaModule {
         return false;
     }
 
+    // ---- the HTTP cache of the NetworkingModule ----
+
+    // the size React Native uses for the HTTP cache of its NetworkingModule client
+    private static final long HTTP_CACHE_SIZE = 10L * 1024 * 1024;
+
+    // React Native keeps its own cache in "http-cache". A client that React Native built before
+    // Approov registered can still have a Cache open there, and OkHttp does not allow two
+    // Cache instances on one directory, so this cache has its own directory.
+    private static final String HTTP_CACHE_DIRECTORY = "approov-http-cache";
+
+    // the one HTTP cache of the process, created on first use
+    private static Cache httpCache;
+
+    /**
+     * Marks a client that the Approov factory built from the React Native default, which has no
+     * HTTP cache. It does nothing to a request.
+     */
+    static final class ReactNativeDefaultClientMarker implements Interceptor {
+        static final ReactNativeDefaultClientMarker INSTANCE = new ReactNativeDefaultClientMarker();
+
+        private ReactNativeDefaultClientMarker() {
+        }
+
+        @Override
+        public Response intercept(Chain chain) throws IOException {
+            return chain.proceed(chain.request());
+        }
+    }
+
+    /**
+     * Returns the directory for the HTTP cache, or null if the context has no cache directory.
+     */
+    static File httpCacheDirectory(Context context) {
+        Context applicationContext = (context != null) ? context.getApplicationContext() : null;
+        File cacheDirectory = (applicationContext != null) ? applicationContext.getCacheDir() : null;
+        return (cacheDirectory != null) ? new File(cacheDirectory, HTTP_CACHE_DIRECTORY) : null;
+    }
+
+    /**
+     * Returns the HTTP cache shared by every request of the NetworkingModule. There is one
+     * instance for the process, because OkHttp does not allow two on one directory.
+     */
+    static synchronized Cache sharedHttpCache(File directory) {
+        // the directory of the first call is used: there is one app cache directory per process
+        if (httpCache == null)
+            httpCache = new Cache(directory, HTTP_CACHE_SIZE);
+        return httpCache;
+    }
+
     // ---- the factories Approov installs ----
 
     /**
@@ -1050,9 +1106,16 @@ public class ApproovService extends ReactContextBaseJavaModule {
 
         @Override
         public OkHttpClient createNewNetworkModuleClient() {
-            OkHttpClient.Builder builder = (wrappedFactory != null)
-                    ? wrappedFactory.createNewNetworkModuleClient().newBuilder()
-                    : OkHttpClientProvider.createClientBuilder();
+            OkHttpClient.Builder builder;
+            if (wrappedFactory != null) {
+                builder = wrappedFactory.createNewNetworkModuleClient().newBuilder();
+            } else {
+                // The factory cannot tell which caller the client is for, so it cannot give
+                // only the NetworkingModule the HTTP cache that React Native would. Mark the
+                // client instead: the per-request hook adds the cache to a marked client.
+                builder = OkHttpClientProvider.createClientBuilder();
+                builder.addInterceptor(ReactNativeDefaultClientMarker.INSTANCE);
+            }
             ApproovClientBuilder current = clientBuilder;
             if (current != null)
                 current.apply(builder);

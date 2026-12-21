@@ -23,6 +23,8 @@ package io.approov.reactnative;
 
 import com.facebook.react.modules.network.NetworkingModule.CustomClientBuilder;
 
+import java.io.File;
+
 import okhttp3.CertificatePinner;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
@@ -41,6 +43,10 @@ public class ApproovClientBuilder implements CustomClientBuilder, ApproovService
     // Native types the hook as the nested NetworkingModule.CustomClientBuilder on some versions
     // and the top-level interface on others; the nested type extends the top-level one.
     private final com.facebook.react.modules.network.CustomClientBuilder wrappedBuilder;
+
+    // directory of the HTTP cache for clients the Approov factory built from the React Native
+    // default; null if this builder adds no cache, and once retired
+    private volatile File httpCacheDirectory;
 
     /** Creates a builder that adds Approov protection after applying the wrapped builder. */
     public ApproovClientBuilder(ApproovService approovService, CustomClientBuilder wrappedBuilder) {
@@ -78,6 +84,16 @@ public class ApproovClientBuilder implements CustomClientBuilder, ApproovService
     void retire() {
         interceptor = null;
         pinningInterceptor = null;
+        httpCacheDirectory = null;
+    }
+
+    /**
+     * Makes this builder add the shared HTTP cache to a client that the Approov factory built
+     * from the React Native default. Only the per-request hook of the NetworkingModule uses
+     * this, as React Native gives an HTTP cache to that client only.
+     */
+    void setHttpCacheDirectory(File directory) {
+        httpCacheDirectory = directory;
     }
 
     /**
@@ -92,6 +108,15 @@ public class ApproovClientBuilder implements CustomClientBuilder, ApproovService
 
     @Override
     public void apply(OkHttpClient.Builder builder) {
+        // Add the cache before the wrapped builder runs, so a cache set there takes its place.
+        // The marker is the only test: a builder does not show its cache, and reading the
+        // NetworkingModule's client here can block on React Native's module lock, because
+        // this hook also runs while a module is being created.
+        File cacheDirectory = httpCacheDirectory;
+        if ((builder != null) && (cacheDirectory != null)
+                && builder.interceptors().contains(ApproovService.ReactNativeDefaultClientMarker.INSTANCE))
+            builder.cache(ApproovService.sharedHttpCache(cacheDirectory));
+
         // apply the wrapped builder first if it exists; its failures propagate, since a
         // partially configured builder must not proceed
         applyCustomClientBuilder(wrappedBuilder, builder);

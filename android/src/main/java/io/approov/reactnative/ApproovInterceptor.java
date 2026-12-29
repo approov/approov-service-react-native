@@ -244,10 +244,17 @@ public class ApproovInterceptor implements Interceptor {
         boolean failure = (tokenStatus != Approov.TokenFetchStatus.SUCCESS)
                 && (tokenStatus != Approov.TokenFetchStatus.UNPROTECTED_URL)
                 && (tokenStatus != Approov.TokenFetchStatus.UNKNOWN_URL);
+        // the SDK lists no API domain until it has its first configuration, so until then the host may
+        // well be one: if the app asked for the status in the token header, a request the mutator lets
+        // proceed carries it. Read before the host is looked up, so that a configuration that arrives
+        // in between counts
+        boolean statusBeforeConfiguration = failure && approovService.getUseApproovStatusIfNoToken()
+                && !ApproovService.hasApproovApiHosts();
+        Boolean decision = null;
         if (failure && !ApproovService.isApproovApiHost(host)) {
             Approov.TokenFetchResult tokenResults = approovResults;
             try {
-                Boolean decision = ApproovService.callMutator("handleInterceptorFetchTokenResult",
+                decision = ApproovService.callMutator("handleInterceptorFetchTokenResult",
                         () -> mutator.handleInterceptorFetchTokenResult(approovService, tokenResults, url), true);
                 if (decision == null)
                     ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch abort ignored for " + host
@@ -255,10 +262,12 @@ public class ApproovInterceptor implements Interceptor {
             } catch (ApproovException e) {
                 throw new IOException(e);
             }
-            ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
-                    + ", not an Approov API domain, forwarded untouched");
-            logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
-            return request;
+            if (!statusBeforeConfiguration || !Boolean.TRUE.equals(decision)) {
+                ApproovService.log(ApproovService.LOG_DEBUG, TAG, "token fetch for " + host + ": " + tokenStatus
+                        + ", not an Approov API domain, forwarded untouched");
+                logUndeliveredPlaceholders(approovService, request, undelivered, undeliveredWarns);
+                return request;
+            }
         }
 
         // check if the request should proceed based on the token fetch result; a secrets-only API
@@ -268,7 +277,8 @@ public class ApproovInterceptor implements Interceptor {
         boolean proceedWithHeaders;
         try {
             Approov.TokenFetchResult tokenResults = approovResults;
-            proceedWithHeaders = ApproovService.callMutator("handleInterceptorFetchTokenResult",
+            proceedWithHeaders = (decision != null) ? decision
+                    : ApproovService.callMutator("handleInterceptorFetchTokenResult",
                     () -> mutator.handleInterceptorFetchTokenResult(approovService, tokenResults, url), false);
         } catch (ApproovException e) {
             throw new IOException(e);

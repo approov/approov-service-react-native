@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **Fixed: no status in the token header before the first configuration**: the SDK lists no API domain until it has received its first configuration from Approov. When the first launch had a bad connection, a request to an API domain therefore went out unchanged, also with `setUseApproovStatusIfNoToken(true)`, and the backend could not see why there was no token. With this option on, a request that the mutator lets proceed now carries the status until the first configuration arrives. An `https` request to any other host then carries it too, as the package cannot tell the hosts apart yet. With the option off, nothing changes.
+
 ## [3.7.1] - 2026-12-21
 
 - **Fixed: Swift Package Manager (iOS)**: the package now works with React Native's SwiftPM autolinking, for React Native 0.88 or later, iOS 15 or later and Swift 6.0 or later. The mutators and the message signing stay in the module `approov_service_react_native`. The Objective-C classes are in `approov_service_react_native_objc`. The CocoaPods build does not change.

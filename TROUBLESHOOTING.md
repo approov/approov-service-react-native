@@ -167,7 +167,7 @@ Your app will occasionally make calls to the Approov service before making your 
 
 By default, transient network failures during an Approov token fetch (`NO_NETWORK`, `POOR_NETWORK`, `MITM_DETECTED`) cause the mutator to abort a request to one of your Approov API domains before it leaves the device. This is surfaced to your Javascript `fetch()` or `axios` call as a standard network error (e.g., throwing a `TypeError: Network request failed` or an `IOException`). This is consistent with standard networking paradigms and should trigger your app's existing retry or offline fallback logic.
 
-`NO_APPROOV_SERVICE` is different: by default the request proceeds without an Approov token so your backend can apply its own policy. A token fetch failure never blocks a request to a host that is not an Approov API domain: that request goes out unchanged.
+`NO_APPROOV_SERVICE` is different: by default the request proceeds without an Approov token so your backend can apply its own policy. A token fetch failure never blocks a request to a host that is not an Approov API domain: that request goes out unchanged. Before the first configuration from Approov arrives, no API domain is known yet, so this applies to every host. With `setUseApproovStatusIfNoToken(true)`, an `https` request that the mutator lets proceed then carries the status name.
 
 **Customizing Network Failure Behavior:**
 By default, `ApproovServiceMutator.DEFAULT` blocks on the network statuses (`NO_NETWORK`, `POOR_NETWORK`, `MITM_DETECTED`) and proceeds on `NO_APPROOV_SERVICE`. To change this:

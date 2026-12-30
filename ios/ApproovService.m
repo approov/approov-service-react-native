@@ -1510,6 +1510,22 @@ static BOOL ApproovIsApiHost(NSString *host) {
 }
 
 /**
+ * Determines whether the pin set lists any Approov API domain. It lists none until
+ * the SDK has received its first configuration, so until then no host can be told
+ * apart from an Approov API domain.
+ *
+ * @return YES if the pin set lists an API domain, NO otherwise
+ */
+static BOOL ApproovHasApiHosts(void) {
+  NSDictionary<NSString *, NSArray<NSString *> *> *pins = [Approov getPins:@"public-key-sha256"];
+  for (NSString *domain in pins) {
+    if (![domain isEqualToString:@"*"])
+      return YES;
+  }
+  return NO;
+}
+
+/**
  * Gets the result for a request that a mutator aborted with an error: a retry for
  * an error of type "network", otherwise a failure, with the error description as
  * the message.
@@ -1784,6 +1800,12 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
   BOOL isFailure = (status != ApproovTokenFetchStatusSuccess) &&
                    (status != ApproovTokenFetchStatusUnknownURL) &&
                    (status != ApproovTokenFetchStatusUnprotectedURL);
+  // the SDK lists no API domain until it has its first configuration, so until then
+  // the host may well be one: if the app asked for the status in the token header, a
+  // request the mutator lets proceed carries it. Read before the host is looked up,
+  // so that a configuration that arrives in between counts
+  BOOL statusBeforeConfiguration = isFailure && useApproovStatusIfNoToken && !ApproovHasApiHosts();
+  BOOL proceedWithHeaders = NO;
   if (isFailure && !ApproovIsApiHost(host)) {
     @try {
       NSError *mutatorError = nil;
@@ -1793,41 +1815,51 @@ static ApproovInterceptorResult *ApproovMutatorErrorResult(NSURLRequest *request
                                                                  mutator:mutator
                                                             errorPointer:&mutatorError])
         return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+      // the call above does not give the decision, only whether the app's own mutator aborts
+      if (statusBeforeConfiguration)
+        proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
+            handleInterceptorFetchTokenResult:result
+                                          url:url
+                                      mutator:mutator
+                                 errorPointer:nil];
     } @catch (NSException *exception) {
       return [ApproovInterceptorResult
           createWithRequest:updatedRequest
                  withAction:ApproovInterceptorActionFail
                 withMessage:exception.reason];
     }
-    ApproovLogD(@"token fetch for %@: %@, not an Approov API domain, proceeding untouched", host,
-                ApproovStatusName(status));
-    BOOL isHostHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
-    [self logPlaceholdersLeftIn:request
-                         reason:(isHostHTTPS ? @"not an Approov API domain" : @"request is not https")
-                           warn:(!isHostHTTPS || (status == ApproovTokenFetchStatusBadURL))];
-    return [ApproovInterceptorResult
-        createWithRequest:updatedRequest
-               withAction:ApproovInterceptorActionProceed
-              withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+    if (!proceedWithHeaders) {
+      ApproovLogD(@"token fetch for %@: %@, not an Approov API domain, proceeding untouched", host,
+                  ApproovStatusName(status));
+      BOOL isHostHTTPS = [[updatedRequest.URL.scheme lowercaseString] isEqualToString:@"https"];
+      [self logPlaceholdersLeftIn:request
+                           reason:(isHostHTTPS ? @"not an Approov API domain" : @"request is not https")
+                             warn:(!isHostHTTPS || (status == ApproovTokenFetchStatusBadURL))];
+      return [ApproovInterceptorResult
+          createWithRequest:updatedRequest
+                 withAction:ApproovInterceptorActionProceed
+                withMessage:[Approov stringFromApproovTokenFetchStatus:status]];
+    }
   }
 
   // the mutator decides whether the request proceeds with the Approov headers its
   // status allows, proceeds with none, or is aborted
-  BOOL proceedWithHeaders = NO;
-  @try {
-    NSError *mutatorError = nil;
-    proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
-        handleInterceptorFetchTokenResult:result
-                                      url:url
-                                  mutator:mutator
-                             errorPointer:&mutatorError];
-    if (!proceedWithHeaders && (mutatorError != nil))
-      return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
-  } @catch (NSException *exception) {
-    return [ApproovInterceptorResult
-        createWithRequest:updatedRequest
-               withAction:ApproovInterceptorActionFail
-              withMessage:exception.reason];
+  if (!proceedWithHeaders) {
+    @try {
+      NSError *mutatorError = nil;
+      proceedWithHeaders = [[ApproovServiceMutatorBridge shared]
+          handleInterceptorFetchTokenResult:result
+                                        url:url
+                                    mutator:mutator
+                               errorPointer:&mutatorError];
+      if (!proceedWithHeaders && (mutatorError != nil))
+        return ApproovMutatorErrorResult(updatedRequest, mutatorError, status);
+    } @catch (NSException *exception) {
+      return [ApproovInterceptorResult
+          createWithRequest:updatedRequest
+                 withAction:ApproovInterceptorActionFail
+                withMessage:exception.reason];
+    }
   }
 
   // a host not added to Approov has nothing added or substituted, whatever the

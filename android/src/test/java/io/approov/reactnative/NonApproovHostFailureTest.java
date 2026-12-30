@@ -10,6 +10,7 @@ import com.criticalblue.approovsdk.Approov;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Request;
 
@@ -134,5 +135,62 @@ public class NonApproovHostFailureTest {
         assertEquals(request.headers(), fixture.send(request).headers());
         fixture.sdk.when(() -> Approov.getPins("public-key-sha256")).thenReturn(null);
         assertEquals(request.headers(), fixture.send(request).headers());
+    }
+
+    // checks the request to the protected host carries each status the default mutator lets proceed
+    private void assertProceedingFailuresCarryTheStatus() throws Exception {
+        for (Approov.TokenFetchStatus status : new Approov.TokenFetchStatus[] {
+                Approov.TokenFetchStatus.NO_NETWORK, Approov.TokenFetchStatus.POOR_NETWORK,
+                Approov.TokenFetchStatus.MITM_DETECTED, Approov.TokenFetchStatus.NO_APPROOV_SERVICE}) {
+            fixture.tokenStatus(status);
+            Request sent = fixture.send(InterceptorFixture.get("https://api.example.com/data", "X-App", "value"));
+            assertEquals(status.name(), sent.header("Approov-Token"));
+            assertEquals(status.name(), "value", sent.header("X-App"));
+        }
+    }
+
+    @Test
+    public void statusIsSentBeforeTheFirstConfiguration() throws Exception {
+        fixture.useStatusIfNoToken(true);
+        fixture.pins.clear();
+        assertProceedingFailuresCarryTheStatus();
+        fixture.pins.put("*", Collections.singletonList("root"));
+        assertProceedingFailuresCarryTheStatus();
+        fixture.sdk.when(() -> Approov.getPins("public-key-sha256")).thenReturn(null);
+        assertProceedingFailuresCarryTheStatus();
+    }
+
+    @Test
+    public void statusTheMutatorBlocksIsSentUntouchedBeforeTheFirstConfiguration() throws Exception {
+        fixture.useStatusIfNoToken(true);
+        fixture.pins.clear();
+        ApproovService.setServiceMutator(new PolicyMutator(0, false));
+        assertEveryFailureSentUntouched();
+    }
+
+    @Test
+    public void statusIsNotSentToAnotherHostAfterTheFirstConfiguration() throws Exception {
+        fixture.useStatusIfNoToken(true);
+        assertEveryFailureSentUntouched();
+    }
+
+    @Test
+    public void mutatorIsCalledOnceBeforeTheFirstConfiguration() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        ApproovService.setServiceMutator(new ApproovServiceMutator() {
+            @Override
+            public boolean handleInterceptorFetchTokenResult(ApproovService service,
+                    Approov.TokenFetchResult approovResults, String url) {
+                calls.incrementAndGet();
+                return true;
+            }
+        });
+        fixture.useStatusIfNoToken(true);
+        fixture.pins.clear();
+        fixture.tokenStatus(Approov.TokenFetchStatus.NO_NETWORK);
+
+        fixture.send(InterceptorFixture.get("https://api.example.com/data", null, null));
+
+        assertEquals(1, calls.get());
     }
 }

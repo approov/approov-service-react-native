@@ -496,6 +496,29 @@ public class ApproovService extends ReactContextBaseJavaModule {
         return false;
     }
 
+    /**
+     * Determines if the pin set lists any Approov API domain. It lists none until the SDK has received
+     * its first configuration, so until then no host can be told apart from an Approov API domain.
+     *
+     * @return true if the pin set lists an API domain or cannot be read, false otherwise
+     */
+    static boolean hasApproovApiHosts() {
+        Map<String, List<String>> pins;
+        try {
+            pins = Approov.getPins("public-key-sha256");
+        } catch (RuntimeException e) {
+            log(LOG_ERROR, TAG, "Approov SDK getPins failed: " + e);
+            return true;
+        }
+        if (pins == null)
+            return false;
+        for (String domain : pins.keySet()) {
+            if ((domain != null) && !domain.equals("*"))
+                return true;
+        }
+        return false;
+    }
+
     // normalizes a host as the pins are looked up, in lowercase with one trailing dot removed
     static String normalizeHost(String host) {
         String lower = host.toLowerCase(Locale.ROOT);

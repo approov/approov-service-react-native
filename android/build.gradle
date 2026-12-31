@@ -101,6 +101,19 @@ if (android.hasProperty("lint")) {
     android.lintOptions.abortOnError = false
 }
 
+// the app resolves the Approov SDK too, so each project of the build gets the repository
+rootProject.allprojects {
+    repositories {
+        // io.approov packages come only from here, never from Maven Central
+        exclusiveContent {
+            forRepository {
+                maven { url "https://maven.approov.io" }
+            }
+            filter { includeGroup "io.approov" }
+        }
+    }
+}
+
 allprojects {
     repositories {
         // ref: https://www.baeldung.com/maven-local-repository
@@ -112,10 +125,6 @@ allprojects {
         maven {
             // Android JSC is installed from npm
             url "$rootDir/../node_modules/jsc-android/dist"
-
-            // Obsolete: Approov SDK installed via jitpack
-            // We use mavenCentral() instead
-            //url "https://jitpack.io"
         }
         google()
         mavenCentral()

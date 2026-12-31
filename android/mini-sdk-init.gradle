@@ -9,5 +9,9 @@ settingsEvaluated { settings ->
         drm.repositories.clear()
         drm.repositories.google()
         drm.repositories.mavenCentral()
+        drm.repositories.maven {
+            url = 'https://maven.approov.io'
+            content { includeGroup 'io.approov' }
+        }
     }
 }
